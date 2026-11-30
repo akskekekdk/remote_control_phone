@@ -515,10 +515,11 @@ class WebRtcClientActivity : AppCompatActivity() {
         container.post {
             val cw = container.width.toFloat(); val ch = container.height.toFloat()
             if (cw == 0f || ch == 0f || vw == 0 || vh == 0) return@post
-            // 세로(높이)에 꽉 차게: 비율 유지, 상하 여백 없음. 좌우는 여백 또는 넘침(크롭) 허용.
-            val scale = ch / vh
+            // 전체가 다 보이게(비율 유지, 잘림 없음). 가로로 넓은 PC 화면도 안 잘린다.
+            // 남는 쪽은 검은 여백. (가로/세로 중 더 빡빡한 쪽에 맞춤 = contain)
+            val scale = minOf(cw / vw, ch / vh)
             val lp = b.renderer.layoutParams as FrameLayout.LayoutParams
-            lp.width = (vw * scale).toInt(); lp.height = ch.toInt()
+            lp.width = (vw * scale).toInt(); lp.height = (vh * scale).toInt()
             lp.gravity = android.view.Gravity.CENTER
             b.renderer.layoutParams = lp
         }

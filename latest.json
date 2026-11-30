@@ -1,6 +1,6 @@
 {
-  "versionCode": 48,
-  "versionName": "2.37",
+  "versionCode": 49,
+  "versionName": "2.38",
   "apkUrl": "https://github.com/akskekekdk/remote_control_phone/raw/main/dist/app-release.apk",
-  "notes": "중간에 멈추는(freeze) 현상 수정: 최소 비트레이트 바닥을 없애 혼잡할 때 속도를 스스로 낮춰 회복하도록. (손실 폭증→멈춤 원인 제거)"
+  "notes": "화면 짤림 수정 — 가로로 넓은 PC 화면도 전체가 다 보이도록(비율 유지, 잘림 없음). 남는 쪽은 검은 여백."
 }
