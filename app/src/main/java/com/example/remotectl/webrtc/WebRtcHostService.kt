@@ -25,6 +25,9 @@ import org.webrtc.RtpReceiver
 import org.webrtc.ScreenCapturerAndroid
 import org.webrtc.SessionDescription
 import org.webrtc.SurfaceTextureHelper
+import org.webrtc.VideoFrame
+import org.webrtc.VideoProcessor
+import org.webrtc.VideoSink
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
 import java.nio.charset.StandardCharsets
@@ -41,6 +44,40 @@ class WebRtcHostService : Service() {
     private var capturer: ScreenCapturerAndroid? = null
     private var videoSource: VideoSource? = null
     private var videoTrack: VideoTrack? = null
+    private val cropProcessor = CropProcessor()
+
+    // 현재 크롭 영역(전체 기준 0~1). 입력 좌표 변환에도 쓴다. 전체=(0,0,1,1)
+    @Volatile private var cropX = 0f
+    @Volatile private var cropY = 0f
+    @Volatile private var cropW = 1f
+    @Volatile private var cropH = 1f
+
+    /** 캡처된 프레임을 선택 영역만 잘라 인코더로 보낸다(선택 영역만 전송 → 선명·데이터절약). */
+    private class CropProcessor : VideoProcessor {
+        private var sink: VideoSink? = null
+        @Volatile var crop: FloatArray? = null   // x,y,w,h (0~1) / null = 전체
+        override fun setSink(s: VideoSink?) { sink = s }
+        override fun onCapturerStarted(success: Boolean) {}
+        override fun onCapturerStopped() {}
+        override fun onFrameCaptured(frame: VideoFrame) {
+            val c = crop
+            val s = sink ?: return
+            if (c == null) { s.onFrame(frame); return }
+            try {
+                val buf = frame.buffer
+                val fw = buf.width; val fh = buf.height
+                val cw = (c[2] * fw).toInt().coerceIn(2, fw)
+                val ch = (c[3] * fh).toInt().coerceIn(2, fh)
+                val cx = (c[0] * fw).toInt().coerceIn(0, fw - cw)
+                val cy = (c[1] * fh).toInt().coerceIn(0, fh - ch)
+                val outW = cw / 2 * 2; val outH = ch / 2 * 2
+                val cropped = buf.cropAndScale(cx, cy, cw, ch, outW, outH)
+                val nf = VideoFrame(cropped, frame.rotation, frame.timestampNs)
+                s.onFrame(nf)
+                nf.release()
+            } catch (e: Exception) { s.onFrame(frame) }
+        }
+    }
     private var helper: SurfaceTextureHelper? = null
     private var signaling: SignalingClient? = null
     private var dataChannel: DataChannel? = null
@@ -135,6 +172,7 @@ class WebRtcHostService : Service() {
         })
         helper = SurfaceTextureHelper.create("CaptureThread", eglBase.eglBaseContext)
         videoSource = factory!!.createVideoSource(true /* isScreencast */)
+        videoSource!!.setVideoProcessor(cropProcessor)   // 선택 영역만 잘라 보내기
         capturer!!.initialize(helper, applicationContext, videoSource!!.capturerObserver)
         capturer!!.startCapture(encW, encH, 40)
         videoTrack = factory!!.createVideoTrack("screen0", videoSource)
@@ -193,16 +231,27 @@ class WebRtcHostService : Service() {
                 buffer.data.get(bytes)
                 val msg = String(bytes, StandardCharsets.UTF_8)
                 try {
-                    if (msg.contains("\"quality\"")) {
+                    if (msg.contains("\"quality\"") || msg.contains("\"crop\"")) {
                         val o = org.json.JSONObject(msg)
-                        if (o.optString("t") == "quality") {
-                            curBitrate = o.optInt("bitrate", curBitrate)
-                            curFps = o.optInt("fps", curFps)
-                            applyBitrateCap()
-                            return
+                        when (o.optString("t")) {
+                            "quality" -> {
+                                curBitrate = o.optInt("bitrate", curBitrate)
+                                curFps = o.optInt("fps", curFps)
+                                applyBitrateCap()
+                                return
+                            }
+                            "crop" -> {
+                                cropX = o.optDouble("x", 0.0).toFloat()
+                                cropY = o.optDouble("y", 0.0).toFloat()
+                                cropW = o.optDouble("w", 1.0).toFloat().coerceIn(0.02f, 1f)
+                                cropH = o.optDouble("h", 1.0).toFloat().coerceIn(0.02f, 1f)
+                                val full = cropX <= 0f && cropY <= 0f && cropW >= 1f && cropH >= 1f
+                                cropProcessor.crop = if (full) null else floatArrayOf(cropX, cropY, cropW, cropH)
+                                return
+                            }
                         }
                     }
-                    InputCodec.apply(msg, realW, realH)
+                    InputCodec.apply(msg, realW, realH, cropX, cropY, cropW, cropH)
                 } catch (e: Exception) { Log.w(TAG, "input apply: ${e.message}") }
             }
         })

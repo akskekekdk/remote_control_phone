@@ -51,6 +51,11 @@
                 <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="자판" android:textColor="#C7CBD1" android:textSize="10sp" android:layout_marginTop="1dp" />
             </LinearLayout>
 
+            <LinearLayout android:id="@+id/btnRegion" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:background="@drawable/navbtn_bg" android:layout_marginVertical="4dp" android:clickable="true" android:focusable="true">
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="⬚" android:textColor="#C7CBD1" android:textSize="22sp" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="영역" android:textColor="#C7CBD1" android:textSize="10sp" android:layout_marginTop="1dp" />
+            </LinearLayout>
+
             <LinearLayout android:id="@+id/btnBack" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:background="@drawable/navbtn_bg" android:layout_marginVertical="4dp" android:clickable="true" android:focusable="true">
                 <ImageView android:layout_width="24dp" android:layout_height="24dp" android:src="@drawable/ic_back" android:contentDescription="뒤로" />
                 <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="뒤로" android:textColor="#C7CBD1" android:textSize="10sp" android:layout_marginTop="3dp" />
@@ -68,7 +73,38 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:layout_gravity="center" />
+
+            <com.example.remotectl.webrtc.SelectionOverlayView
+                android:id="@+id/selectionOverlay"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:visibility="gone" />
         </FrameLayout>
+    </LinearLayout>
+
+    <!-- 영역 선택 중 하단 바 (적용/전체/취소) -->
+    <LinearLayout
+        android:id="@+id/regionBar"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="22dp"
+        android:orientation="horizontal"
+        android:background="@drawable/leftbar_bg"
+        android:padding="8dp"
+        android:visibility="gone">
+        <TextView android:id="@+id/btnRegionApply" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="적용" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="15sp"
+            android:background="@drawable/navbtn_bg" android:paddingHorizontal="22dp" android:paddingVertical="12dp"
+            android:layout_marginHorizontal="5dp" android:clickable="true" android:focusable="true" />
+        <TextView android:id="@+id/btnRegionFull" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="전체보기" android:textColor="#FFFFFF" android:textSize="15sp"
+            android:background="@drawable/navbtn_bg" android:paddingHorizontal="18dp" android:paddingVertical="12dp"
+            android:layout_marginHorizontal="5dp" android:clickable="true" android:focusable="true" />
+        <TextView android:id="@+id/btnRegionCancel" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="취소" android:textColor="#C7CBD1" android:textSize="15sp"
+            android:background="@drawable/navbtn_bg" android:paddingHorizontal="18dp" android:paddingVertical="12dp"
+            android:layout_marginHorizontal="5dp" android:clickable="true" android:focusable="true" />
     </LinearLayout>
 
     <!-- 숨은 입력창: 자판 버튼을 누르면 포커스를 받아 소프트키보드를 띄우고,

@@ -37,6 +37,8 @@ class WebRtcClientActivity : AppCompatActivity() {
     private var signaling: SignalingClient? = null
     private var dataChannel: DataChannel? = null
     @Volatile private var remoteTrack: VideoTrack? = null
+    // 현재 보고 있는 영역(전체 화면 기준 0~1). 전체=(0,0,1,1)
+    private val curCrop = floatArrayOf(0f, 0f, 1f, 1f)
     @Volatile private var offerSent = false
     private var pin = ""
     private val prefs by lazy { Prefs(this) }
@@ -106,8 +108,8 @@ class WebRtcClientActivity : AppCompatActivity() {
         b.renderer.init(eglBase.eglBaseContext, object : RendererCommon.RendererEvents {
             override fun onFirstFrameRendered() {
                 setStatus("영상 수신 중")
-                // 데이터채널이 열렸으니 현재 화질 설정을 B에 반영
-                mainHandler.postDelayed({ sendQuality() }, 500)
+                // 데이터채널이 열렸으니 현재 화질·영역 설정을 B에 반영
+                mainHandler.postDelayed({ sendQuality(); sendCropSync() }, 500)
             }
             override fun onFrameResolutionChanged(w: Int, h: Int, rotation: Int) {
                 runOnUiThread { fitRenderer(if (rotation % 180 == 0) w else h,
@@ -181,6 +183,7 @@ class WebRtcClientActivity : AppCompatActivity() {
 
         setupTouch()
         setupKeyboard()
+        setupRegion()
 
         // 탭하면 입력창 보기(바로연결 화면에서 설정으로)
         b.txtConnecting.setOnClickListener { showForm() }
@@ -596,6 +599,57 @@ class WebRtcClientActivity : AppCompatActivity() {
             imm.showSoftInput(b.editKbd, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
             toast("자판: 글자를 입력하면 PC에 전달됩니다")
         }
+    }
+
+    // ---- 영역 선택(호스트 크롭) ----
+    private fun setupRegion() {
+        b.btnRegion.setOnClickListener {
+            if (remoteTrack == null) { toast("먼저 연결한 뒤 사용하세요"); return@setOnClickListener }
+            b.selectionOverlay.active = true
+            b.selectionOverlay.visibility = View.VISIBLE
+            b.regionBar.visibility = View.VISIBLE
+            toast("보고 싶은 영역을 드래그한 뒤 '적용'")
+        }
+        b.btnRegionCancel.setOnClickListener { exitRegion() }
+        b.btnRegionFull.setOnClickListener {
+            curCrop[0] = 0f; curCrop[1] = 0f; curCrop[2] = 1f; curCrop[3] = 1f
+            sendInput(InputCodec.crop(0f, 0f, 1f, 1f))
+            exitRegion(); toast("전체 화면")
+        }
+        b.btnRegionApply.setOnClickListener {
+            val sel = b.selectionOverlay.getSelection()
+            if (sel == null) { toast("영역을 드래그하세요"); return@setOnClickListener }
+            val rx = b.renderer.x; val ry = b.renderer.y
+            val rw = b.renderer.width.toFloat(); val rh = b.renderer.height.toFloat()
+            if (rw <= 0f || rh <= 0f) { toast("잠시 후 다시 시도"); return@setOnClickListener }
+            // 오버레이(컨테이너) 좌표 → 렌더러(영상) 0~1 로 환산
+            val nx = ((sel.left - rx) / rw).coerceIn(0f, 1f)
+            val ny = ((sel.top - ry) / rh).coerceIn(0f, 1f)
+            val nx2 = ((sel.right - rx) / rw).coerceIn(0f, 1f)
+            val ny2 = ((sel.bottom - ry) / rh).coerceIn(0f, 1f)
+            val sw = nx2 - nx; val sh = ny2 - ny
+            if (sw < 0.03f || sh < 0.03f) { toast("영역이 너무 작아요"); return@setOnClickListener }
+            // 지금 크롭과 합성 → 전체 화면 기준 절대 좌표
+            val ax = curCrop[0] + nx * curCrop[2]
+            val ay = curCrop[1] + ny * curCrop[3]
+            val aw = sw * curCrop[2]
+            val ah = sh * curCrop[3]
+            curCrop[0] = ax; curCrop[1] = ay; curCrop[2] = aw; curCrop[3] = ah
+            sendInput(InputCodec.crop(ax, ay, aw, ah))
+            exitRegion(); toast("선택한 영역만 표시")
+        }
+    }
+
+    private fun exitRegion() {
+        b.selectionOverlay.active = false
+        b.selectionOverlay.visibility = View.GONE
+        b.regionBar.visibility = View.GONE
+        b.selectionOverlay.clearSelection()
+    }
+
+    /** (재)연결 직후 현재 영역 설정을 호스트에 다시 알려 동기화. */
+    private fun sendCropSync() {
+        sendInput(InputCodec.crop(curCrop[0], curCrop[1], curCrop[2], curCrop[3]))
     }
 
     private fun updateQualityButton() {

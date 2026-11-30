@@ -157,6 +157,7 @@ class ScreenTrack(VideoStreamTrack):
         super().__init__()
         self.max_dim = max_dim
         self.fps = max(5, min(60, fps))
+        self.crop = None  # (x,y,w,h) 0~1, None=전체
         self._start = time.monotonic()
         self._next = time.monotonic()
         self._tl = threading.local()
@@ -171,12 +172,24 @@ class ScreenTrack(VideoStreamTrack):
         if fps:
             self.fps = max(5, min(60, fps))
 
+    def set_crop(self, x, y, w, h):
+        full = x <= 0 and y <= 0 and w >= 1 and h >= 1
+        self.crop = None if full else (
+            max(0.0, min(0.98, x)), max(0.0, min(0.98, y)),
+            max(0.02, min(1.0, w)), max(0.02, min(1.0, h)))
+
     def _grab(self):
         if not hasattr(self._tl, "sct"):
             self._tl.sct = mss.mss()
         raw = self._tl.sct.grab(self._tl.sct.monitors[1])
         img = np.asarray(raw)  # BGRA
         img = img[:, :, [2, 1, 0]]  # BGR -> RGB
+        c = self.crop
+        if c:
+            H, W = img.shape[0], img.shape[1]
+            cw = max(2, int(c[2] * W)); ch = max(2, int(c[3] * H))
+            x0 = min(int(c[0] * W), W - cw); y0 = min(int(c[1] * H), H - ch)
+            img = img[y0:y0 + ch, x0:x0 + cw]
         h, w = img.shape[0], img.shape[1]
         m = max(w, h)
         if self.max_dim and m > self.max_dim:
@@ -213,9 +226,11 @@ VK = {
 }
 
 
-def to_px(nx, ny, mon):
-    x = mon["left"] + nx * mon["width"]
-    y = mon["top"] + ny * mon["height"]
+def to_px(nx, ny, mon, crop=None):
+    # 크롭 중이면 A가 보는 좌표(선택 영역 기준)를 전체 화면 좌표로 환산
+    cx, cy, cw, ch = crop if crop else (0.0, 0.0, 1.0, 1.0)
+    x = mon["left"] + (cx + nx * cw) * mon["width"]
+    y = mon["top"] + (cy + ny * ch) * mon["height"]
     return int(x), int(y)
 
 
@@ -238,15 +253,16 @@ def handle_input(msg, track, loop):
         return
     t = o.get("t")
     mon = track.mon
+    cr = track.crop
     if t == "tap":
-        mouse.position = to_px(o["x"], o["y"], mon)
+        mouse.position = to_px(o["x"], o["y"], mon, cr)
         mouse.click(Button.left, 1)
     elif t == "long":
-        mouse.position = to_px(o["x"], o["y"], mon)
+        mouse.position = to_px(o["x"], o["y"], mon, cr)
         mouse.click(Button.right, 1)
     elif t == "swipe":
-        sx, sy = to_px(o["x1"], o["y1"], mon)
-        ex, ey = to_px(o["x2"], o["y2"], mon)
+        sx, sy = to_px(o["x1"], o["y1"], mon, cr)
+        ex, ey = to_px(o["x2"], o["y2"], mon, cr)
         do_drag(sx, sy, ex, ey, int(o.get("d", 200)))
     elif t == "key":
         k = o.get("k")
@@ -269,6 +285,10 @@ def handle_input(msg, track, loop):
         key = VK.get(o.get("k", ""))
         if key:
             kbd.tap(key)
+    elif t == "crop":
+        track.set_crop(float(o.get("x", 0)), float(o.get("y", 0)),
+                       float(o.get("w", 1)), float(o.get("h", 1)))
+        print(f"[영역] crop={track.crop}")
     elif t == "quality":
         # 전송량 단계 → 해상도/프레임으로 반영 (대략)
         br = int(o.get("bitrate", 2_500_000))

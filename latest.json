@@ -1,6 +1,6 @@
 {
-  "versionCode": 49,
-  "versionName": "2.38",
+  "versionCode": 50,
+  "versionName": "2.39",
   "apkUrl": "https://github.com/akskekekdk/remote_control_phone/raw/main/dist/app-release.apk",
-  "notes": "화면 짤림 수정 — 가로로 넓은 PC 화면도 전체가 다 보이도록(비율 유지, 잘림 없음). 남는 쪽은 검은 여백."
+  "notes": "영역 선택 기능 추가 — 왼쪽 '영역' 버튼으로 보고 싶은 부분만 드래그해 선택하면, 호스트가 그 영역만 캡처·전송(선명+데이터절약). '전체보기'로 복귀. PC·폰 피조종 모두 지원."
 }
