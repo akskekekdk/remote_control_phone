@@ -1,6 +1,6 @@
 {
-  "versionCode": 47,
-  "versionName": "2.36",
+  "versionCode": 48,
+  "versionName": "2.37",
   "apkUrl": "https://github.com/akskekekdk/remote_control_phone/raw/main/dist/app-release.apk",
-  "notes": "키보드(자판) 추가 — 왼쪽 바의 ⌨ 버튼으로 PC에 글자 입력/Enter/백스페이스 전송. Windows 미니PC 호스트 프로그램(pc_host) 추가."
+  "notes": "중간에 멈추는(freeze) 현상 수정: 최소 비트레이트 바닥을 없애 혼잡할 때 속도를 스스로 낮춰 회복하도록. (손실 폭증→멈춤 원인 제거)"
 }

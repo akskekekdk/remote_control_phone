@@ -219,12 +219,14 @@ class WebRtcHostService : Service() {
         try {
             val p = s.parameters
             if (p.encodings.isEmpty()) return
-            // 끊길 때 프레임을 유지(해상도만 낮춤) → 조작·게임에서 반응이 가장 부드럽다.
+            // 혼잡할 때 화질(해상도)을 먼저 낮추고 프레임은 유지 → 반응 부드럽게.
             try { p.degradationPreference = org.webrtc.RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE } catch (_: Exception) {}
             p.encodings.forEach {
                 it.maxBitrateBps = curBitrate
                 it.maxFramerate = curFps
-                it.minBitrateBps = curBitrate / 2   // 바닥을 올려 번지는 화면 방지
+                // 최소 비트레이트는 두지 않는다.
+                // (바닥을 깔면 중계 경로가 혼잡할 때 속도를 못 낮춰 손실 폭증→멈춤이 생김)
+                it.minBitrateBps = null
             }
             s.parameters = p
         } catch (e: Exception) {
