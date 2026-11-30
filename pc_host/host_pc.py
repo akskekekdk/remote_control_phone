@@ -59,6 +59,10 @@ except Exception as e:  # noqa
     sys.exit(1)
 
 
+# 호스트 버전. pc_version.json 의 version 이 더 크면 자동 업데이트를 제안한다.
+HOST_VERSION = 1
+VERSION_URL = "https://raw.githubusercontent.com/akskekekdk/remote_control_phone/main/pc_host/pc_version.json"
+
 # ---------------- 설정 읽기 ----------------
 # PyInstaller 로 만든 exe(frozen)면 exe 가 있는 폴더, 아니면 이 스크립트 폴더에서 config.ini 를 찾는다.
 if getattr(sys, "frozen", False):
@@ -423,8 +427,53 @@ async def run():
         await asyncio.sleep(3)
 
 
+def check_update():
+    """exe(frozen)로 실행 중일 때, 새 버전이 있으면 받아서 교체·재시작한다."""
+    if not getattr(sys, "frozen", False):
+        return  # 파이썬으로 실행 중이면 git 으로 갱신
+    try:
+        r = requests.get(VERSION_URL, timeout=10)
+        if not r.ok:
+            return
+        info = r.json()
+        latest = int(info.get("version", 0))
+        exe_url = info.get("url", "")
+        if latest <= HOST_VERSION or not exe_url:
+            return
+        print(f"\n새 버전 v{latest} 이 있습니다 (현재 v{HOST_VERSION}).")
+        ans = input("지금 업데이트할까요? (Y/N): ").strip().lower()
+        if ans not in ("y", "yes", ""):
+            print("이번엔 그대로 실행합니다.\n")
+            return
+        exe_path = sys.executable
+        new_path = os.path.join(HERE, "host_pc.new.exe")
+        print("내려받는 중...")
+        with requests.get(exe_url, stream=True, timeout=180) as dl:
+            dl.raise_for_status()
+            with open(new_path, "wb") as f:
+                for chunk in dl.iter_content(1 << 16):
+                    if chunk:
+                        f.write(chunk)
+        bat = os.path.join(HERE, "_update.bat")
+        with open(bat, "w", encoding="utf-8") as f:
+            f.write(
+                "@echo off\r\n"
+                "timeout /t 2 /nobreak >nul\r\n"
+                f'move /y "{new_path}" "{exe_path}" >nul\r\n'
+                f'start "" "{exe_path}"\r\n'
+                'del "%~f0"\r\n'
+            )
+        print("업데이트를 적용하고 재시작합니다...")
+        import subprocess
+        subprocess.Popen(["cmd", "/c", bat], creationflags=0x00000008)  # DETACHED_PROCESS
+        sys.exit(0)
+    except Exception as e:  # noqa
+        print("업데이트 확인 실패(그대로 실행):", e)
+
+
 if __name__ == "__main__":
     try:
+        check_update()
         asyncio.run(run())
     except KeyboardInterrupt:
         print("\n종료합니다.")
