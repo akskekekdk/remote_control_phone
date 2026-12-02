@@ -1,6 +1,6 @@
 {
-  "versionCode": 51,
-  "versionName": "2.40",
+  "versionCode": 52,
+  "versionName": "2.41",
   "apkUrl": "https://github.com/akskekekdk/remote_control_phone/raw/main/dist/app-release.apk",
-  "notes": "진단용: 앱이 조용히 튕길 때 다음 실행 시 '마지막 오류' 창을 띄워 원인을 알 수 있게 함."
+  "notes": "신호서버 주소가 틀려도(예: wws:// 오타) 앱이 튕기지 않고 '주소가 올바르지 않습니다' 안내만 뜨도록 수정."
 }

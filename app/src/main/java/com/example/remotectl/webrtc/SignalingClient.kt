@@ -64,7 +64,14 @@ class SignalingClient(
     fun connect() {
         if (!active) return
         connectCount++
-        val req = Request.Builder().url(url).build()
+        // 주소 오타(예: wws://) 같은 잘못된 URL 로도 앱이 죽지 않게 처리.
+        val req = try {
+            Request.Builder().url(url.trim()).build()
+        } catch (e: Exception) {
+            active = false
+            listener.onError("주소가 올바르지 않습니다 (wss:// 로 시작해야 해요)")
+            return
+        }
         ws = http.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 Log.i(TAG, "ws open")
