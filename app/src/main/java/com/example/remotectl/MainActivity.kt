@@ -23,6 +23,9 @@ class MainActivity : AppCompatActivity() {
         b = ActivityMainBinding.inflate(layoutInflater)
         setContentView(b.root)
 
+        CrashReporter.install(this)
+        CrashReporter.showIfAny(this)   // 지난번에 조용히 튕겼으면 그 오류를 보여줌
+
         b.txtVersion.text = "v${BuildConfig.VERSION_NAME}"
 
         b.btnController.setOnClickListener {

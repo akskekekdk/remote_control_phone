@@ -1,6 +1,6 @@
 {
-  "versionCode": 50,
-  "versionName": "2.39",
+  "versionCode": 51,
+  "versionName": "2.40",
   "apkUrl": "https://github.com/akskekekdk/remote_control_phone/raw/main/dist/app-release.apk",
-  "notes": "영역 선택 기능 추가 — 왼쪽 '영역' 버튼으로 보고 싶은 부분만 드래그해 선택하면, 호스트가 그 영역만 캡처·전송(선명+데이터절약). '전체보기'로 복귀. PC·폰 피조종 모두 지원."
+  "notes": "진단용: 앱이 조용히 튕길 때 다음 실행 시 '마지막 오류' 창을 띄워 원인을 알 수 있게 함."
 }
