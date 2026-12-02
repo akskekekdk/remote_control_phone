@@ -675,14 +675,14 @@ class WebRtcClientActivity : AppCompatActivity() {
         b.btnRegionApply.setOnClickListener {
             val sel = b.selectionOverlay.getSelection()
             if (sel == null) { toast("영역을 드래그하세요"); return@setOnClickListener }
-            val rx = b.renderer.x; val ry = b.renderer.y
             val rw = b.renderer.width.toFloat(); val rh = b.renderer.height.toFloat()
             if (rw <= 0f || rh <= 0f) { toast("잠시 후 다시 시도"); return@setOnClickListener }
-            // 오버레이(컨테이너) 좌표 → 렌더러(영상) 0~1 로 환산
-            val nx = ((sel.left - rx) / rw).coerceIn(0f, 1f)
-            val ny = ((sel.top - ry) / rh).coerceIn(0f, 1f)
-            val nx2 = ((sel.right - rx) / rw).coerceIn(0f, 1f)
-            val ny2 = ((sel.bottom - ry) / rh).coerceIn(0f, 1f)
+            // 오버레이(컨테이너) 좌표 → 렌더러(영상) 0~1. 핀치 줌(scale/translation, 중심 피벗)까지 역산.
+            val left = b.renderer.left.toFloat(); val top = b.renderer.top.toFloat()
+            fun normX(sx: Float) = ((rw / 2f + (sx - left - zTransX - rw / 2f) / zoom) / rw).coerceIn(0f, 1f)
+            fun normY(sy: Float) = ((rh / 2f + (sy - top - zTransY - rh / 2f) / zoom) / rh).coerceIn(0f, 1f)
+            val nx = normX(sel.left); val ny = normY(sel.top)
+            val nx2 = normX(sel.right); val ny2 = normY(sel.bottom)
             val sw = nx2 - nx; val sh = ny2 - ny
             if (sw < 0.03f || sh < 0.03f) { toast("영역이 너무 작아요"); return@setOnClickListener }
             // 지금 크롭과 합성 → 전체 화면 기준 절대 좌표
