@@ -1,0 +1,13 @@
+name = "rc-signaling"
+main = "src/index.js"
+compatibility_date = "2024-09-23"
+
+# Durable Object 바인딩
+[[durable_objects.bindings]]
+name = "SIGNALING"
+class_name = "Signaling"
+
+# 무료 플랜에서는 SQLite 기반 Durable Object 로 생성해야 한다.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Signaling"]

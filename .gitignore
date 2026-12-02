@@ -21,3 +21,7 @@ server/node_modules/
 # PC 호스트(파이썬) 로컬 산출물
 pc_host/.venv/
 pc_host/__pycache__/
+
+# Cloudflare Worker 로컬 산출물
+signaling-worker/node_modules/
+signaling-worker/.wrangler/
