@@ -1,6 +1,6 @@
 {
-  "versionCode": 53,
-  "versionName": "2.42",
+  "versionCode": 54,
+  "versionName": "2.43",
   "apkUrl": "https://github.com/akskekekdk/remote_control_phone/raw/main/dist/app-release.apk",
-  "notes": "영역 설정 유지 — 앱을 완전히 나갔다 다시 열거나 재접속해도 선택했던 영역이 그대로 복원됩니다. (전체보기 누르면 초기화)"
+  "notes": "두 손가락 핀치 줌 추가 — 화면을 두 손가락으로 확대/축소하고, 확대 상태에서 두 손가락으로 밀어 이동. 한 손가락은 그대로 조종. 확대해도 클릭 위치 정확."
 }

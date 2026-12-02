@@ -526,28 +526,82 @@ class WebRtcClientActivity : AppCompatActivity() {
             lp.width = (vw * scale).toInt(); lp.height = (vh * scale).toInt()
             lp.gravity = android.view.Gravity.CENTER
             b.renderer.layoutParams = lp
+            resetZoom()   // 영상 크기가 바뀌면 핀치 줌 초기화
         }
     }
 
-    // ---- 터치 → 데이터 채널 ----
+    // ---- 터치 → 데이터 채널 / 핀치 줌 ----
     private var downX = 0f; private var downY = 0f; private var downTime = 0L
+    // 화면 확대(두 손가락). 조종 좌표는 뷰의 로컬 좌표라 확대해도 정확히 매핑됨.
+    private var zoom = 1f
+    private var zTransX = 0f
+    private var zTransY = 0f
+    private var multiTouch = false
+    private var lastRawX = 0f
+    private var lastRawY = 0f
+    private lateinit var scaleDetector: android.view.ScaleGestureDetector
+
+    private fun applyZoom() {
+        b.renderer.scaleX = zoom; b.renderer.scaleY = zoom
+        b.renderer.translationX = zTransX; b.renderer.translationY = zTransY
+    }
+
+    private fun clampPan() {
+        val w = b.renderer.width.toFloat(); val h = b.renderer.height.toFloat()
+        val maxX = w * (zoom - 1f) / 2f; val maxY = h * (zoom - 1f) / 2f
+        zTransX = zTransX.coerceIn(-maxX, maxX); zTransY = zTransY.coerceIn(-maxY, maxY)
+    }
+
+    private fun resetZoom() { zoom = 1f; zTransX = 0f; zTransY = 0f; applyZoom() }
 
     @SuppressLint("ClickableViewAccessibility")
     private fun setupTouch() {
+        scaleDetector = android.view.ScaleGestureDetector(this,
+            object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                override fun onScale(d: android.view.ScaleGestureDetector): Boolean {
+                    zoom = (zoom * d.scaleFactor).coerceIn(1f, 5f)
+                    if (zoom <= 1.01f) { zoom = 1f; zTransX = 0f; zTransY = 0f }
+                    clampPan(); applyZoom()
+                    return true
+                }
+            })
         b.renderer.setOnTouchListener { v, e ->
-            val nx = (e.x / v.width).coerceIn(0f, 1f)
-            val ny = (e.y / v.height).coerceIn(0f, 1f)
-            when (e.action) {
-                MotionEvent.ACTION_DOWN -> { downX = nx; downY = ny; downTime = System.currentTimeMillis() }
-                MotionEvent.ACTION_UP -> {
-                    val dt = (System.currentTimeMillis() - downTime).toInt()
-                    val moved = abs(nx - downX) > 0.02f || abs(ny - downY) > 0.02f
-                    when {
-                        moved -> sendInput(InputCodec.swipe(downX, downY, nx, ny, dt.coerceIn(60, 2000)))
-                        dt > 500 -> sendInput(InputCodec.longPress(downX, downY))
-                        else -> sendInput(InputCodec.tap(nx, ny))
+            scaleDetector.onTouchEvent(e)
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = (e.getX(0) / v.width).coerceIn(0f, 1f)
+                    downY = (e.getY(0) / v.height).coerceIn(0f, 1f)
+                    downTime = System.currentTimeMillis()
+                    lastRawX = e.rawX; lastRawY = e.rawY
+                }
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    multiTouch = true                 // 두 손가락 = 줌/이동(조종 안 함)
+                    lastRawX = e.rawX; lastRawY = e.rawY
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (e.pointerCount >= 2) {
+                        if (zoom > 1f && !scaleDetector.isInProgress) {
+                            zTransX += e.rawX - lastRawX; zTransY += e.rawY - lastRawY
+                            clampPan(); applyZoom()
+                        }
+                        lastRawX = e.rawX; lastRawY = e.rawY
                     }
                 }
+                MotionEvent.ACTION_UP -> {
+                    if (!multiTouch) {
+                        val nx = (e.getX(0) / v.width).coerceIn(0f, 1f)
+                        val ny = (e.getY(0) / v.height).coerceIn(0f, 1f)
+                        val dt = (System.currentTimeMillis() - downTime).toInt()
+                        val moved = abs(nx - downX) > 0.02f || abs(ny - downY) > 0.02f
+                        when {
+                            moved -> sendInput(InputCodec.swipe(downX, downY, nx, ny, dt.coerceIn(60, 2000)))
+                            dt > 500 -> sendInput(InputCodec.longPress(downX, downY))
+                            else -> sendInput(InputCodec.tap(nx, ny))
+                        }
+                    }
+                    multiTouch = false
+                }
+                MotionEvent.ACTION_CANCEL -> multiTouch = false
             }
             true
         }
