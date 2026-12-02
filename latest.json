@@ -1,6 +1,6 @@
 {
-  "versionCode": 52,
-  "versionName": "2.41",
+  "versionCode": 53,
+  "versionName": "2.42",
   "apkUrl": "https://github.com/akskekekdk/remote_control_phone/raw/main/dist/app-release.apk",
-  "notes": "신호서버 주소가 틀려도(예: wws:// 오타) 앱이 튕기지 않고 '주소가 올바르지 않습니다' 안내만 뜨도록 수정."
+  "notes": "영역 설정 유지 — 앱을 완전히 나갔다 다시 열거나 재접속해도 선택했던 영역이 그대로 복원됩니다. (전체보기 누르면 초기화)"
 }

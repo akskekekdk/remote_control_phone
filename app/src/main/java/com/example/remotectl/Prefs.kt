@@ -31,6 +31,8 @@ class Prefs(context: Context) {
         const val USAGE_BYTES = "usage_bytes"
         // 화질 단계 index
         const val QUALITY_INDEX = "quality_index"
+        // 영역 선택(크롭) "x,y,w,h" (전체 화면 기준 0~1). 없으면 전체.
+        const val CROP = "crop"
         // 연결 안정 우선: 직접연결 대신 TURN 중계 강제 ("1"=켜짐)
         const val FORCE_RELAY = "force_relay"
         // 조종 세션 진행 중 표시("1") — 앱이 백그라운드에서 종료돼도 복귀 시 자동 재접속

@@ -165,6 +165,7 @@ class WebRtcClientActivity : AppCompatActivity() {
         qualityIndex = (prefs.get(Prefs.QUALITY_INDEX).toIntOrNull()
             ?: RtcConfig.DEFAULT_QUALITY_INDEX).coerceIn(0, RtcConfig.QUALITIES.size - 1)
         updateQualityButton()
+        loadCrop()   // 저장해둔 영역 설정 복원(앱을 나갔다 와도 유지)
         b.btnQuality.setOnLongClickListener {
             debugOn = !debugOn
             b.txtDebug.visibility = if (debugOn) View.VISIBLE else View.GONE
@@ -613,6 +614,7 @@ class WebRtcClientActivity : AppCompatActivity() {
         b.btnRegionCancel.setOnClickListener { exitRegion() }
         b.btnRegionFull.setOnClickListener {
             curCrop[0] = 0f; curCrop[1] = 0f; curCrop[2] = 1f; curCrop[3] = 1f
+            saveCrop()
             sendInput(InputCodec.crop(0f, 0f, 1f, 1f))
             exitRegion(); toast("전체 화면")
         }
@@ -635,6 +637,7 @@ class WebRtcClientActivity : AppCompatActivity() {
             val aw = sw * curCrop[2]
             val ah = sh * curCrop[3]
             curCrop[0] = ax; curCrop[1] = ay; curCrop[2] = aw; curCrop[3] = ah
+            saveCrop()
             sendInput(InputCodec.crop(ax, ay, aw, ah))
             exitRegion(); toast("선택한 영역만 표시")
         }
@@ -650,6 +653,23 @@ class WebRtcClientActivity : AppCompatActivity() {
     /** (재)연결 직후 현재 영역 설정을 호스트에 다시 알려 동기화. */
     private fun sendCropSync() {
         sendInput(InputCodec.crop(curCrop[0], curCrop[1], curCrop[2], curCrop[3]))
+    }
+
+    /** 영역을 기기에 저장(앱 종료 후 다시 열어도 유지). */
+    private fun saveCrop() {
+        prefs.put(Prefs.CROP, "${curCrop[0]},${curCrop[1]},${curCrop[2]},${curCrop[3]}")
+    }
+
+    /** 저장된 영역 복원. */
+    private fun loadCrop() {
+        val parts = prefs.get(Prefs.CROP).split(",")
+        if (parts.size == 4) {
+            val v = parts.mapNotNull { it.toFloatOrNull() }
+            if (v.size == 4 && v[2] > 0f && v[3] > 0f) {
+                curCrop[0] = v[0].coerceIn(0f, 1f); curCrop[1] = v[1].coerceIn(0f, 1f)
+                curCrop[2] = v[2].coerceIn(0.02f, 1f); curCrop[3] = v[3].coerceIn(0.02f, 1f)
+            }
+        }
     }
 
     private fun updateQualityButton() {
