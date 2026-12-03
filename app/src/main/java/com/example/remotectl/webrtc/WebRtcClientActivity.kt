@@ -166,6 +166,7 @@ class WebRtcClientActivity : AppCompatActivity() {
             ?: RtcConfig.DEFAULT_QUALITY_INDEX).coerceIn(0, RtcConfig.QUALITIES.size - 1)
         updateQualityButton()
         loadCrop()   // 저장해둔 영역 설정 복원(앱을 나갔다 와도 유지)
+        loadZoom()   // 저장해둔 핀치 줌 비율 복원
         b.btnQuality.setOnLongClickListener {
             debugOn = !debugOn
             b.txtDebug.visibility = if (debugOn) View.VISIBLE else View.GONE
@@ -526,7 +527,7 @@ class WebRtcClientActivity : AppCompatActivity() {
             lp.width = (vw * scale).toInt(); lp.height = (vh * scale).toInt()
             lp.gravity = android.view.Gravity.CENTER
             b.renderer.layoutParams = lp
-            resetZoom()   // 영상 크기가 바뀌면 핀치 줌 초기화
+            clampPan(); applyZoom()   // 저장된 줌 비율을 새 크기에 맞춰 유지(초기화하지 않음)
         }
     }
 
@@ -552,7 +553,20 @@ class WebRtcClientActivity : AppCompatActivity() {
         zTransX = zTransX.coerceIn(-maxX, maxX); zTransY = zTransY.coerceIn(-maxY, maxY)
     }
 
-    private fun resetZoom() { zoom = 1f; zTransX = 0f; zTransY = 0f; applyZoom() }
+    private fun resetZoom() { zoom = 1f; zTransX = 0f; zTransY = 0f; applyZoom(); saveZoom() }
+
+    private fun saveZoom() { prefs.put(Prefs.ZOOM, "$zoom,$zTransX,$zTransY") }
+
+    private fun loadZoom() {
+        val p = prefs.get(Prefs.ZOOM).split(",")
+        if (p.size == 3) {
+            val z = p[0].toFloatOrNull(); val tx = p[1].toFloatOrNull(); val ty = p[2].toFloatOrNull()
+            if (z != null && tx != null && ty != null) {
+                zoom = z.coerceIn(1f, 5f); zTransX = tx; zTransY = ty
+                applyZoom()   // 크기는 아직 없을 수 있어 pan 클램프는 다음 프레임(fitRenderer)에서
+            }
+        }
+    }
 
     @SuppressLint("ClickableViewAccessibility")
     private fun setupTouch() {
@@ -598,10 +612,12 @@ class WebRtcClientActivity : AppCompatActivity() {
                             dt > 500 -> sendInput(InputCodec.longPress(downX, downY))
                             else -> sendInput(InputCodec.tap(nx, ny))
                         }
+                    } else {
+                        saveZoom()   // 줌/이동 제스처가 끝나면 비율 저장(앱 재시작해도 유지)
                     }
                     multiTouch = false
                 }
-                MotionEvent.ACTION_CANCEL -> multiTouch = false
+                MotionEvent.ACTION_CANCEL -> { if (multiTouch) saveZoom(); multiTouch = false }
             }
             true
         }
@@ -670,6 +686,7 @@ class WebRtcClientActivity : AppCompatActivity() {
             curCrop[0] = 0f; curCrop[1] = 0f; curCrop[2] = 1f; curCrop[3] = 1f
             saveCrop()
             sendInput(InputCodec.crop(0f, 0f, 1f, 1f))
+            resetZoom()
             exitRegion(); toast("전체 화면")
         }
         b.btnRegionApply.setOnClickListener {
@@ -693,6 +710,7 @@ class WebRtcClientActivity : AppCompatActivity() {
             curCrop[0] = ax; curCrop[1] = ay; curCrop[2] = aw; curCrop[3] = ah
             saveCrop()
             sendInput(InputCodec.crop(ax, ay, aw, ah))
+            resetZoom()
             exitRegion(); toast("선택한 영역만 표시")
         }
     }

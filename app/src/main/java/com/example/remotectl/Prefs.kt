@@ -33,6 +33,8 @@ class Prefs(context: Context) {
         const val QUALITY_INDEX = "quality_index"
         // 영역 선택(크롭) "x,y,w,h" (전체 화면 기준 0~1). 없으면 전체.
         const val CROP = "crop"
+        // 핀치 줌 상태 "zoom,transX,transY". 앱을 껐다 켜도 유지.
+        const val ZOOM = "zoom"
         // 연결 안정 우선: 직접연결 대신 TURN 중계 강제 ("1"=켜짐)
         const val FORCE_RELAY = "force_relay"
         // 조종 세션 진행 중 표시("1") — 앱이 백그라운드에서 종료돼도 복귀 시 자동 재접속
