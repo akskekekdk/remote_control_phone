@@ -136,7 +136,7 @@ if "--selftest" in sys.argv:
 
 
 # 호스트 버전. pc_version.json 의 version 이 더 크면 자동 업데이트를 제안한다.
-HOST_VERSION = 7
+HOST_VERSION = 8
 VERSION_URL = "https://raw.githubusercontent.com/akskekekdk/remote_control_phone/main/pc_host/pc_version.json"
 
 # ---------------- 설정 읽기 ----------------
@@ -163,8 +163,13 @@ max_dim = 1366
 fps = 20
 ; 인코더: auto = GPU(AMD/NVIDIA/Intel) H.264 우선, 안 되면 CPU / software = CPU 만 사용
 encoder = auto
-; GPU 인코딩 전송량(kbps, 고정). 낮추면 가볍고 높이면 선명.
-bitrate_kbps = 3000
+; GPU 인코딩 최대 전송량(kbps). 실제 값은 폰에서 고른 화질 단계(0.8/2.5/5/9Mbps)를 따르되 이 값을 넘지 않음.
+bitrate_kbps = 9000
+; 폰 화질 단계별 최대 해상도(긴 변 px). 4K 화면을 확대해서 볼 때 글자 선명도를 정한다. 높일수록 선명하지만 무거움.
+dim_saver = 1366
+dim_standard = 1920
+dim_fast = 2560
+dim_ultra = 3840
 ; 화면 캡처: auto = DXGI(GPU, 빠름) 우선·안 되면 mss / mss = 항상 mss(CPU)
 capture = auto
 """
@@ -190,7 +195,10 @@ CF_TOKEN = CFG.get("cloudflare", "token", fallback="").strip()
 MAX_DIM = CFG.getint("video", "max_dim", fallback=1366)
 FPS = CFG.getint("video", "fps", fallback=20)
 ENCODER = CFG.get("video", "encoder", fallback="auto").strip().lower()
-BITRATE_KBPS = CFG.getint("video", "bitrate_kbps", fallback=3000)
+BITRATE_KBPS = CFG.getint("video", "bitrate_kbps", fallback=9000)
+# 폰 화질 단계(데이터절약/표준/고속/초고속)별 화면 긴 변 최대 해상도(px). 글자를 확대해서 볼 땐 키운다.
+DIM_TIERS = [CFG.getint("video", k, fallback=v) for k, v in
+             (("dim_saver", 1366), ("dim_standard", 1920), ("dim_fast", 2560), ("dim_ultra", 3840))]
 CAPTURE = CFG.get("video", "capture", fallback="auto").strip().lower()
 CAPTURER = Capturer(CAPTURE)   # 캡처 전용 쓰레드 1개를 모든 접속이 공유
 
@@ -432,9 +440,12 @@ def handle_input(msg, track, loop):
         # 전송량 단계 → 해상도/프레임으로 반영 (대략)
         br = int(o.get("bitrate", 2_500_000))
         fps = int(o.get("fps", 20))
-        max_dim = 1024 if br <= 1_000_000 else (1366 if br <= 3_000_000 else 1600)
+        tier = 0 if br <= 1_000_000 else (1 if br <= 3_000_000 else (2 if br <= 6_000_000 else 3))
+        max_dim = DIM_TIERS[tier]
         track.set_quality(max_dim, min(fps, 30))
-        print(f"[화질] {max_dim}px / {min(fps,30)}fps")
+        if gpu_encoder and ENCODER != "software":
+            gpu_encoder.set_cap(br)   # GPU 인코딩 전송량을 폰에서 고른 화질에 맞춤
+        print(f"[화질] {max_dim}px / {min(fps,30)}fps / {br // 1000}kbps")
 
 
 # ---------------- WebRTC/신호 ----------------

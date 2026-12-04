@@ -29,9 +29,9 @@ _PIX_FMTS = ["yuv420p", "nv12"]
 _state = {"choice": None, "failed": False, "announced": False}
 # GPU 인코더는 비트레이트를 거의 고정한다. aiortc 는 목표 전송량이 10% 넘게 변하면 인코더를 새로 만드는데,
 # 그러면 키프레임이 다시 나가 끊기고 로그도 계속 뜬다. 그래서 '혼잡이 확실할 때만' 낮추고 회복되면 천천히 올린다.
-#   bitrate  : 상한(설정값)         current : 지금 인코더에 쓸 값
+#   max : 설정 파일의 최대치   bitrate : 폰이 고른 화질의 상한   current : 지금 인코더에 쓸 값
 #   rebuilt_at : 마지막으로 인코더를 만든 시각(재생성 간격 제한용)
-_cfg = {"bitrate": 3_000_000, "current": 3_000_000, "rebuilt_at": 0.0}
+_cfg = {"max": 9_000_000, "bitrate": 5_000_000, "current": 5_000_000, "rebuilt_at": 0.0}
 _DOWN_RATIO, _UP_RATIO = 0.6, 1.6          # 목표가 현재의 60% 미만이면 낮추고, 160% 초과면 올린다
 _DOWN_COOLDOWN, _UP_COOLDOWN = 8.0, 30.0   # 초: 재생성 최소 간격
 _orig_create = _h264.create_encoder_context
@@ -110,13 +110,15 @@ def _safe_encode_frame(self, frame, force_keyframe):
     if (c is not None and getattr(c, "name", "") == _GPU_CODEC
             and frame.width == c.width and frame.height == c.height):
         cur, tgt = c.bit_rate, self.target_bitrate
+        remb = getattr(self, "_gpu_remb_seen", False)
         if tgt != _h264.DEFAULT_BITRATE:
-            self._gpu_remb_seen = True     # 수신측이 대역폭 추정(REMB)을 보내기 시작함
+            remb = self._gpu_remb_seen = True   # 수신측이 대역폭 추정(REMB)을 보내기 시작함
         since = time.monotonic() - _cfg["rebuilt_at"]
-        if getattr(self, "_gpu_remb_seen", False) and tgt < cur * _DOWN_RATIO and since > _DOWN_COOLDOWN:
+        if abs(_cfg["current"] - cur) > cur * 0.1:
+            self.target_bitrate = _cfg["current"]   # 폰에서 화질 단계를 바꿈 → 그 값으로 인코더 재시작
+        elif remb and tgt < cur * _DOWN_RATIO and since > _DOWN_COOLDOWN:
             _cfg["current"] = max(500_000, int(tgt))             # 혼잡이 확실 → 낮춰서 재시작
-        elif (getattr(self, "_gpu_remb_seen", False) and tgt > cur * _UP_RATIO
-              and cur < _cfg["bitrate"] and since > _UP_COOLDOWN):
+        elif remb and tgt > cur * _UP_RATIO and cur < _cfg["bitrate"] and since > _UP_COOLDOWN:
             _cfg["current"] = min(_cfg["bitrate"], int(tgt))     # 회복 → 천천히 올림
         else:
             self.target_bitrate = cur      # 작은 변동은 무시 → 인코더 재생성 방지
@@ -134,10 +136,17 @@ def _safe_encode_frame(self, frame, force_keyframe):
             raise
 
 
-def install(bitrate_kbps=3000):
+def set_cap(bitrate_bps):
+    """폰에서 고른 화질 단계의 전송량으로 상한을 바꾼다(설정 파일의 최대치를 넘지 않음)."""
+    cap = max(500_000, min(int(bitrate_bps), _cfg["max"]))
+    _cfg["bitrate"] = _cfg["current"] = cap
+
+
+def install(max_kbps=9000):
     """aiortc 의 H.264 인코더 생성 경로를 GPU 우선으로 바꾼다. 한 번만 호출."""
-    _cfg["bitrate"] = _cfg["current"] = max(500, int(bitrate_kbps)) * 1000
-    _h264.MAX_BITRATE = max(_h264.MAX_BITRATE, _cfg["bitrate"])  # aiortc 기본 상한(3Mbps)보다 높게 설정한 경우
+    _cfg["max"] = max(500, int(max_kbps)) * 1000
+    _cfg["bitrate"] = _cfg["current"] = min(_cfg["max"], 5_000_000)   # 폰 기본 화질(고속, 5Mbps)
+    _h264.MAX_BITRATE = max(_h264.MAX_BITRATE, _cfg["max"])  # aiortc 기본 상한(3Mbps)보다 높게
     try:
         av.logging.set_level(av.logging.ERROR)   # ffmpeg 의 "MFT name: …" 같은 정보 로그 숨김
     except Exception:
