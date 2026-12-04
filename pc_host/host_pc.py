@@ -427,6 +427,23 @@ async def run():
         await asyncio.sleep(3)
 
 
+UPDATED_FLAG = os.path.join(HERE, ".updated")
+
+
+def show_updated_notice():
+    """업데이트 직후 재시작된 경우 안내 문구를 보여준다."""
+    try:
+        if os.path.exists(UPDATED_FLAG):
+            with open(UPDATED_FLAG, encoding="utf-8") as f:
+                ver = f.read().strip()
+            os.remove(UPDATED_FLAG)
+            print("=" * 40)
+            print(f" 업데이트 완료! v{ver} 버전으로 업데이트되었습니다.")
+            print("=" * 40 + "\n")
+    except Exception:
+        pass
+
+
 def check_update():
     """exe(frozen)로 실행 중일 때, 새 버전이 있으면 받아서 교체·재시작한다."""
     if not getattr(sys, "frozen", False):
@@ -441,10 +458,7 @@ def check_update():
         if latest <= HOST_VERSION or not exe_url:
             return
         print(f"\n새 버전 v{latest} 이 있습니다 (현재 v{HOST_VERSION}).")
-        ans = input("지금 업데이트할까요? (Y/N): ").strip().lower()
-        if ans not in ("y", "yes", ""):
-            print("이번엔 그대로 실행합니다.\n")
-            return
+        print("자동으로 업데이트합니다.")
         exe_path = sys.executable
         new_path = os.path.join(HERE, "host_pc.new.exe")
         print("내려받는 중...")
@@ -454,6 +468,12 @@ def check_update():
                 for chunk in dl.iter_content(1 << 16):
                     if chunk:
                         f.write(chunk)
+        if os.path.getsize(new_path) < 1_000_000:  # 비정상적으로 작으면 실패로 간주
+            os.remove(new_path)
+            raise RuntimeError("내려받은 파일이 올바르지 않습니다")
+        # 재시작 후 "업데이트됐다"고 알리기 위한 표시
+        with open(UPDATED_FLAG, "w", encoding="utf-8") as f:
+            f.write(str(latest))
         bat = os.path.join(HERE, "_update.bat")
         with open(bat, "w", encoding="utf-8") as f:
             f.write(
@@ -473,6 +493,7 @@ def check_update():
 
 if __name__ == "__main__":
     try:
+        show_updated_notice()
         check_update()
         asyncio.run(run())
     except KeyboardInterrupt:
