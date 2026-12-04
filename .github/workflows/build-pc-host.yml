@@ -41,6 +41,7 @@ jobs:
           --hidden-import pynput.keyboard._win32
           --hidden-import pynput.mouse._win32
           --hidden-import mss.windows
+          --hidden-import hangul
           pc_host/host_pc.py
 
       - name: Upload artifact

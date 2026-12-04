@@ -52,6 +52,7 @@ try:
     import websockets
     from pynput.mouse import Button, Controller as Mouse
     from pynput.keyboard import Key, Controller as Keyboard
+    from hangul import HangulComposer
 except Exception as e:  # noqa
     print("필요한 패키지가 없습니다. run.bat 로 실행하면 자동 설치됩니다.")
     print("수동 설치: pip install -r requirements.txt")
@@ -60,7 +61,7 @@ except Exception as e:  # noqa
 
 
 # 호스트 버전. pc_version.json 의 version 이 더 크면 자동 업데이트를 제안한다.
-HOST_VERSION = 2
+HOST_VERSION = 3
 VERSION_URL = "https://raw.githubusercontent.com/akskekekdk/remote_control_phone/main/pc_host/pc_version.json"
 
 # ---------------- 설정 읽기 ----------------
@@ -222,6 +223,8 @@ class ScreenTrack(VideoStreamTrack):
 # ---------------- 입력 주입 ----------------
 mouse = Mouse()
 kbd = Keyboard()
+# 폰이 한글을 자모(ㅎ,ㅏ,ㄴ)로 하나씩 보내므로 PC 에서 음절(한)로 조합한다.
+hangul = HangulComposer(kbd.type, lambda: kbd.tap(Key.backspace))
 
 VK = {
     "enter": Key.enter, "back": Key.backspace, "tab": Key.tab, "esc": Key.esc,
@@ -258,6 +261,8 @@ def handle_input(msg, track, loop):
     t = o.get("t")
     mon = track.mon
     cr = track.crop
+    if t not in ("text", "vkey"):
+        hangul.reset()  # 마우스/기능키 등 다른 입력이 끼면 한글 조합을 끝낸다
     if t == "tap":
         mouse.position = to_px(o["x"], o["y"], mon, cr)
         mouse.click(Button.left, 1)
@@ -282,13 +287,17 @@ def handle_input(msg, track, loop):
         elif k == 4:
             kbd.tap(Key.media_volume_down)
     elif t == "text":
-        s = o.get("s", "")
-        if s:
-            kbd.type(s)
+        for ch in o.get("s", ""):
+            hangul.feed(ch)
     elif t == "vkey":
-        key = VK.get(o.get("k", ""))
-        if key:
-            kbd.tap(key)
+        name = o.get("k", "")
+        if name == "back":
+            hangul.backspace()
+        else:
+            hangul.reset()
+            key = VK.get(name)
+            if key:
+                kbd.tap(key)
     elif t == "crop":
         track.set_crop(float(o.get("x", 0)), float(o.get("y", 0)),
                        float(o.get("w", 1)), float(o.get("h", 1)))
