@@ -150,7 +150,7 @@ if "--selftest" in sys.argv:
 
 
 # 호스트 버전. pc_version.json 의 version 이 더 크면 자동 업데이트를 제안한다.
-HOST_VERSION = 12
+HOST_VERSION = 13
 VERSION_URL = "https://raw.githubusercontent.com/akskekekdk/remote_control_phone/main/pc_host/pc_version.json"
 
 # ---------------- 설정 읽기 ----------------
@@ -287,6 +287,7 @@ class ScreenTrack(VideoStreamTrack):
         self._st_cap = 0.0
         self._st_conv = 0.0
         self._st_first = True
+        self._seen_size = None
         self.quality_set = False       # 폰에서 화질 설정을 받았는지(진단용)
         # 주 모니터 좌표(입력 매핑에 사용)
         with mss.mss() as s:
@@ -309,6 +310,15 @@ class ScreenTrack(VideoStreamTrack):
         """1단계(캡처 쓰레드): 화면을 BGRA 로 가져와 선택 영역만 잘라냄."""
         t0 = time.perf_counter()
         img = CAPTURER.grab(self.mon)  # BGRA
+        sz = (img.shape[1], img.shape[0])
+        if sz != self._seen_size:      # 해상도가 바뀜 → 마우스 좌표 변환용 모니터 정보 갱신
+            self._seen_size = sz
+            try:
+                with mss.mss() as s:
+                    self.mon = dict(s.monitors[1])
+                print(f"[화면] 해상도 변경 {sz[0]}x{sz[1]}")
+            except Exception:
+                pass
         c = self.crop
         if c:
             H, W = img.shape[0], img.shape[1]
