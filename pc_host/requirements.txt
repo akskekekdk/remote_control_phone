@@ -6,3 +6,4 @@ numpy==1.26.4
 pynput==1.7.7
 websockets==12.0
 requests==2.32.3
+dxcam>=0.3.0

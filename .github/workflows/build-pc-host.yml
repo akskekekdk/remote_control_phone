@@ -43,7 +43,16 @@ jobs:
           --hidden-import mss.windows
           --hidden-import hangul
           --hidden-import gpu_encoder
+          --hidden-import capture
+          --collect-all dxcam
+          --collect-all comtypes
           pc_host/host_pc.py
+
+      - name: Self-test exe (포장 누락 확인 — 실패하면 배포 안 함)
+        timeout-minutes: 3
+        run: |
+          .\dist\host_pc.exe --selftest
+          if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4

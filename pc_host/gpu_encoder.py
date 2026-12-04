@@ -11,6 +11,7 @@ config.ini [video] encoder = auto(기본) | software
 """
 
 import fractions
+import time
 
 import av
 from aiortc import RTCRtpSender
@@ -26,9 +27,13 @@ _OPTION_SETS = [
 _PIX_FMTS = ["yuv420p", "nv12"]
 
 _state = {"choice": None, "failed": False, "announced": False}
-# GPU 인코더는 비트레이트를 고정한다. aiortc 는 목표 전송량이 10% 넘게 변하면 인코더를 새로 만드는데,
-# 그러면 키프레임이 다시 나가 끊기고 로그도 계속 뜬다.
-_cfg = {"bitrate": 3_000_000}
+# GPU 인코더는 비트레이트를 거의 고정한다. aiortc 는 목표 전송량이 10% 넘게 변하면 인코더를 새로 만드는데,
+# 그러면 키프레임이 다시 나가 끊기고 로그도 계속 뜬다. 그래서 '혼잡이 확실할 때만' 낮추고 회복되면 천천히 올린다.
+#   bitrate  : 상한(설정값)         current : 지금 인코더에 쓸 값
+#   rebuilt_at : 마지막으로 인코더를 만든 시각(재생성 간격 제한용)
+_cfg = {"bitrate": 3_000_000, "current": 3_000_000, "rebuilt_at": 0.0}
+_DOWN_RATIO, _UP_RATIO = 0.6, 1.6          # 목표가 현재의 60% 미만이면 낮추고, 160% 초과면 올린다
+_DOWN_COOLDOWN, _UP_COOLDOWN = 8.0, 30.0   # 초: 재생성 최소 간격
 _orig_create = _h264.create_encoder_context
 _orig_encode_frame = _h264.H264Encoder._encode_frame
 
@@ -76,14 +81,15 @@ def _open_gpu(width, height, bitrate):
         if _state["choice"] is None:
             raise RuntimeError("하드웨어 H.264 인코더를 열 수 없음")
     opts, pix_fmt = _state["choice"]
-    bitrate = _cfg["bitrate"]
+    bitrate = _cfg["current"]
     ctx = _make(width, height, bitrate, opts, pix_fmt)
+    _cfg["rebuilt_at"] = time.monotonic()
     if not _state["announced"]:
         _state["announced"] = True
         print(f"[인코더] GPU 인코딩 사용 ({_GPU_CODEC}, {pix_fmt}, {opts.get('scenario', '기본')}, "
-              f"{bitrate // 1000}kbps 고정)")
+              f"{bitrate // 1000}kbps)")
     else:
-        print(f"[인코더] 재시작 {width}x{height} (해상도 변경)")
+        print(f"[인코더] 재시작 {width}x{height} {bitrate // 1000}kbps")
     return ctx
 
 
@@ -103,7 +109,17 @@ def _safe_encode_frame(self, frame, force_keyframe):
     c = self.codec
     if (c is not None and getattr(c, "name", "") == _GPU_CODEC
             and frame.width == c.width and frame.height == c.height):
-        self.target_bitrate = c.bit_rate   # 목표 전송량 변동을 무시 → 인코더 재생성 방지
+        cur, tgt = c.bit_rate, self.target_bitrate
+        if tgt != _h264.DEFAULT_BITRATE:
+            self._gpu_remb_seen = True     # 수신측이 대역폭 추정(REMB)을 보내기 시작함
+        since = time.monotonic() - _cfg["rebuilt_at"]
+        if getattr(self, "_gpu_remb_seen", False) and tgt < cur * _DOWN_RATIO and since > _DOWN_COOLDOWN:
+            _cfg["current"] = max(500_000, int(tgt))             # 혼잡이 확실 → 낮춰서 재시작
+        elif (getattr(self, "_gpu_remb_seen", False) and tgt > cur * _UP_RATIO
+              and cur < _cfg["bitrate"] and since > _UP_COOLDOWN):
+            _cfg["current"] = min(_cfg["bitrate"], int(tgt))     # 회복 → 천천히 올림
+        else:
+            self.target_bitrate = cur      # 작은 변동은 무시 → 인코더 재생성 방지
     try:
         yield from _orig_encode_frame(self, frame, force_keyframe)
     except Exception as e:  # noqa
@@ -120,7 +136,8 @@ def _safe_encode_frame(self, frame, force_keyframe):
 
 def install(bitrate_kbps=3000):
     """aiortc 의 H.264 인코더 생성 경로를 GPU 우선으로 바꾼다. 한 번만 호출."""
-    _cfg["bitrate"] = max(500, int(bitrate_kbps)) * 1000
+    _cfg["bitrate"] = _cfg["current"] = max(500, int(bitrate_kbps)) * 1000
+    _h264.MAX_BITRATE = max(_h264.MAX_BITRATE, _cfg["bitrate"])  # aiortc 기본 상한(3Mbps)보다 높게 설정한 경우
     try:
         av.logging.set_level(av.logging.ERROR)   # ffmpeg 의 "MFT name: …" 같은 정보 로그 숨김
     except Exception:

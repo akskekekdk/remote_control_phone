@@ -53,6 +53,7 @@ try:
     from pynput.mouse import Button, Controller as Mouse
     from pynput.keyboard import Key, Controller as Keyboard
     from hangul import HangulComposer
+    from capture import Capturer
 except Exception as e:  # noqa
     print("필요한 패키지가 없습니다. run.bat 로 실행하면 자동 설치됩니다.")
     print("수동 설치: pip install -r requirements.txt")
@@ -68,8 +69,74 @@ except Exception as _e:  # noqa
     print("[인코더] GPU 모듈을 불러오지 못해 CPU 로 진행:", _e)
 
 
+def _selftest():
+    """빌드 직후 CI 에서 exe 가 제대로 포장됐는지 확인한다(설정/네트워크/GPU 없이 동작). 실패하면 배포를 막는다."""
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+    import av as _av
+    import aiortc as _aiortc
+    from aiortc.codecs.h264 import H264Encoder as _H264
+    failed = []
+    print(f"[selftest] av {_av.__version__} / aiortc {_aiortc.__version__} / frozen={getattr(sys, 'frozen', False)}")
+
+    def check(name, fn, required):
+        try:
+            res = fn()
+            print(f"[selftest] OK   {name}" + (f" ({res})" if res else ""))
+        except Exception as e:  # noqa
+            print(f"[selftest] {'FAIL' if required else 'INFO'} {name}: {type(e).__name__}: {e}")
+            if required:
+                failed.append(name)
+
+    def _hangul():
+        buf = []
+        hc = HangulComposer(buf.append, lambda: buf.pop() if buf else None)
+        for ch in "ㅎㅏㄴㄱㅡㄹ":
+            hc.feed(ch)
+        assert "".join(buf) == "한글", "".join(buf)
+
+    def _cpu_encode():
+        enc = _H264()
+        f = _av.VideoFrame.from_ndarray(np.zeros((144, 256, 4), np.uint8), format="bgra").reformat(format="yuv420p")
+        f.pts, f.time_base = 0, fractions.Fraction(1, 90000)
+        pk, _ = enc.encode(f, True)
+        assert pk, "인코딩 결과 없음"
+
+    def _convert():
+        f = _av.VideoFrame.from_ndarray(np.zeros((2160, 3840, 4), np.uint8), format="bgra").reformat(
+            width=1366, height=768, format="yuv420p")
+        assert (f.width, f.height) == (1366, 768)
+
+    def _gpu_codec():
+        _av.codec.Codec("h264_mf", "w")
+        return "h264_mf 있음"
+
+    def _dxcam():
+        import dxcam  # noqa: F401
+        return "import 가능"
+
+    def _gpu_module():
+        assert gpu_encoder is not None, "gpu_encoder 모듈 없음"
+
+    check("한글 조합", _hangul, True)
+    check("CPU H.264 인코딩", _cpu_encode, True)
+    check("4K→1366 변환", _convert, True)
+    check("gpu_encoder 모듈 포함", _gpu_module, True)
+    check("Capturer 모듈 포함", lambda: Capturer("mss") and None, True)
+    check("h264_mf 코덱(GPU 인코더)", _gpu_codec, False)
+    check("dxcam 모듈(GPU 캡처)", _dxcam, False)
+    print("[selftest] " + ("실패: " + ", ".join(failed) if failed else "통과"))
+    sys.exit(1 if failed else 0)
+
+
+if "--selftest" in sys.argv:
+    _selftest()
+
+
 # 호스트 버전. pc_version.json 의 version 이 더 크면 자동 업데이트를 제안한다.
-HOST_VERSION = 6
+HOST_VERSION = 7
 VERSION_URL = "https://raw.githubusercontent.com/akskekekdk/remote_control_phone/main/pc_host/pc_version.json"
 
 # ---------------- 설정 읽기 ----------------
@@ -98,6 +165,8 @@ fps = 20
 encoder = auto
 ; GPU 인코딩 전송량(kbps, 고정). 낮추면 가볍고 높이면 선명.
 bitrate_kbps = 3000
+; 화면 캡처: auto = DXGI(GPU, 빠름) 우선·안 되면 mss / mss = 항상 mss(CPU)
+capture = auto
 """
 
 if not os.path.exists(CFG_PATH):
@@ -122,6 +191,8 @@ MAX_DIM = CFG.getint("video", "max_dim", fallback=1366)
 FPS = CFG.getint("video", "fps", fallback=20)
 ENCODER = CFG.get("video", "encoder", fallback="auto").strip().lower()
 BITRATE_KBPS = CFG.getint("video", "bitrate_kbps", fallback=3000)
+CAPTURE = CFG.get("video", "capture", fallback="auto").strip().lower()
+CAPTURER = Capturer(CAPTURE)   # 캡처 전용 쓰레드 1개를 모든 접속이 공유
 
 if not ROOM or not PIN:
     print("config.ini 의 room(방코드) 과 pin 을 폰 앱과 똑같이 채워주세요.")
@@ -179,8 +250,14 @@ class ScreenTrack(VideoStreamTrack):
         self.crop = None  # (x,y,w,h) 0~1, None=전체
         self._start = time.monotonic()
         self._next = time.monotonic()
-        self._tl = threading.local()
-        self._exec = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+        self._exec = CAPTURER.exec     # 캡처 전용 쓰레드(공유)
+        self._task = None              # 미리 캡처해 두는 다음 프레임
+        self._avg_grab = 0.03          # 최근 캡처+변환 평균 소요(초)
+        self._st_t0 = time.monotonic()
+        self._st_n = 0
+        self._st_cap = 0.0
+        self._st_conv = 0.0
+        self._st_first = True
         # 주 모니터 좌표(입력 매핑에 사용)
         with mss.mss() as s:
             self.mon = dict(s.monitors[1])
@@ -198,10 +275,9 @@ class ScreenTrack(VideoStreamTrack):
             max(0.02, min(1.0, w)), max(0.02, min(1.0, h)))
 
     def _grab(self):
-        if not hasattr(self._tl, "sct"):
-            self._tl.sct = mss.mss()
-        raw = self._tl.sct.grab(self._tl.sct.monitors[1])
-        img = np.asarray(raw)  # BGRA (복사 없이 보기만)
+        t0 = time.perf_counter()
+        img = CAPTURER.grab(self.mon)  # BGRA
+        t1 = time.perf_counter()
         c = self.crop
         if c:
             H, W = img.shape[0], img.shape[1]
@@ -214,22 +290,60 @@ class ScreenTrack(VideoStreamTrack):
         nw = max(2, (int(w * scale) // 2) * 2)
         nh = max(2, (int(h * scale) // 2) * 2)
         # 색변환(BGRA→YUV420)과 축소를 libswscale(C) 한 번에 처리. 4K 에서 RGB 변환+Pillow 대비 훨씬 빠름.
-        return VideoFrame.from_ndarray(img, format="bgra").reformat(
+        frame = VideoFrame.from_ndarray(img, format="bgra").reformat(
             width=nw, height=nh, format="yuv420p")
+        return frame, t1 - t0, time.perf_counter() - t1
+
+    async def _prefetch(self):
+        # 다음 프레임이 나갈 시각보다 '캡처에 걸리는 시간'만큼 먼저 캡처를 시작한다.
+        # → 프레임이 낡지 않으면서, 캡처가 현재 프레임의 인코딩과 겹쳐서 진행된다.
+        delay = self._next - self._avg_grab - time.monotonic()
+        if delay > 0:
+            await asyncio.sleep(delay)
+        loop = asyncio.get_running_loop()
+        frame, tc, tv = await loop.run_in_executor(self._exec, self._grab)
+        self._avg_grab = self._avg_grab * 0.8 + (tc + tv) * 0.2
+        self._st_cap += tc
+        self._st_conv += tv
+        return frame
+
+    def _report(self):
+        self._st_n += 1
+        dt = time.monotonic() - self._st_t0
+        if dt < (5 if self._st_first else 10):
+            return
+        fps = self._st_n / dt
+        if self._st_first or fps < self.fps * 0.9:   # 처음 한 번, 이후엔 목표보다 느릴 때만 알림
+            print(f"[성능] {CAPTURER.backend} 캡처 {self._st_cap / self._st_n * 1000:.0f}ms"
+                  f" + 변환 {self._st_conv / self._st_n * 1000:.0f}ms"
+                  f" → 실제 {fps:.0f}fps (목표 {self.fps}fps)")
+        self._st_first = False
+        self._st_t0 = time.monotonic()
+        self._st_n = 0
+        self._st_cap = self._st_conv = 0.0
 
     async def recv(self):
-        interval = 1.0 / self.fps
-        now = time.monotonic()
-        wait = self._next - now
+        if self._task is None:
+            self._task = asyncio.ensure_future(self._prefetch())
+        frame = await self._task
+
+        wait = self._next - time.monotonic()
         if wait > 0:
             await asyncio.sleep(wait)
-        self._next = max(self._next + interval, time.monotonic())
+        self._next = max(self._next + 1.0 / self.fps, time.monotonic())
+        # 다음 프레임 캡처를 바로 시작 → 이 프레임을 인코딩·전송하는 동안 병렬로 진행
+        self._task = asyncio.ensure_future(self._prefetch())
 
-        loop = asyncio.get_event_loop()
-        frame = await loop.run_in_executor(self._exec, self._grab)
         frame.pts = int((time.monotonic() - self._start) * 90000)
         frame.time_base = fractions.Fraction(1, 90000)
+        self._report()
         return frame
+
+    def stop(self):
+        t, self._task = self._task, None
+        if t is not None and not t.done():
+            t.cancel()
+        super().stop()
 
 
 # ---------------- 입력 주입 ----------------
@@ -349,7 +463,7 @@ class Session:
             self.pc = None
         if self.track is not None:
             try:
-                self.track._exec.shutdown(wait=False)  # 접속마다 캡처 쓰레드가 쌓이지 않게
+                self.track.stop()  # 미리 캡처 중인 작업 취소 (캡처 쓰레드는 공유라 닫지 않음)
             except Exception:
                 pass
         self.track = None
