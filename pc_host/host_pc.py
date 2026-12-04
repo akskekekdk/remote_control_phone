@@ -346,9 +346,14 @@ class Session:
                     return
             loop.run_in_executor(self.input_exec, handle_input, message, track, loop)
 
-        @self.pc.on("connectionstatechange")
+        this_pc = self.pc
+
+        @this_pc.on("connectionstatechange")
         async def on_state():
-            print(f"[PC] 연결상태: {self.pc.connectionState}")
+            print(f"[PC] 연결상태: {this_pc.connectionState}")
+            # 끊긴 연결은 즉시 정리 (남은 SCTP 태스크 경고 방지). 이미 새 pc로 교체됐으면 건드리지 않음.
+            if this_pc.connectionState in ("failed", "closed") and self.pc is this_pc:
+                await self.close_pc()
 
         offer = await self.pc.createOffer()
         await self.pc.setLocalDescription(offer)
@@ -390,6 +395,14 @@ async def run():
     ice_servers = build_ice_servers()
     session = Session(ice_servers)
     loop = asyncio.get_event_loop()
+
+    # 연결 종료 직후 aiortc SCTP 백그라운드 태스크의 무해한 ConnectionError 로그 숨김
+    def _quiet_handler(lp, ctx):
+        if isinstance(ctx.get("exception"), ConnectionError):
+            return
+        lp.default_exception_handler(ctx)
+    loop.set_exception_handler(_quiet_handler)
+
     print(f"[시작] 방코드={ROOM}  PIN 설정됨  신호서버={SIGNAL_URL}")
     print("폰 앱에서 같은 방코드/PIN 으로 '인터넷'으로 접속하세요. (Ctrl+C 로 종료)")
 
