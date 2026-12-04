@@ -69,7 +69,7 @@ except Exception as _e:  # noqa
 
 
 # 호스트 버전. pc_version.json 의 version 이 더 크면 자동 업데이트를 제안한다.
-HOST_VERSION = 5
+HOST_VERSION = 6
 VERSION_URL = "https://raw.githubusercontent.com/akskekekdk/remote_control_phone/main/pc_host/pc_version.json"
 
 # ---------------- 설정 읽기 ----------------
@@ -327,6 +327,7 @@ def handle_input(msg, track, loop):
 class Session:
     def __init__(self, ice_servers):
         self.ice_servers = ice_servers
+        self.ice_time = time.monotonic()
         self.pc = None
         self.track = None
         self.channel = None
@@ -346,11 +347,33 @@ class Session:
             except Exception:
                 pass
             self.pc = None
+        if self.track is not None:
+            try:
+                self.track._exec.shutdown(wait=False)  # 접속마다 캡처 쓰레드가 쌓이지 않게
+            except Exception:
+                pass
         self.track = None
         self.pending_candidates = []
 
+    async def refresh_ice(self, loop):
+        """Cloudflare TURN 인증은 24시간짜리라, 오래 켜 두면 만료된다. 6시간 지나면 새로 받는다."""
+        if time.monotonic() - self.ice_time < 6 * 3600:
+            return
+        try:
+            new = await loop.run_in_executor(None, build_ice_servers)
+        except Exception as e:  # noqa
+            print("[ICE] 갱신 실패(이전 값 유지):", e)
+            new = []
+        if any(getattr(sv, "username", None) for sv in new):
+            self.ice_servers = new
+            self.ice_time = time.monotonic()
+            print("[ICE] TURN 인증 갱신 완료")
+        else:
+            self.ice_time = time.monotonic() - 5.5 * 3600  # 30분 뒤 다시 시도
+
     async def start(self, ws, loop):
         await self.close_pc()
+        await self.refresh_ice(loop)
         self.pc = RTCPeerConnection(RTCConfiguration(iceServers=self.ice_servers))
         self.track = ScreenTrack(MAX_DIM, FPS)
         self.pc.addTrack(self.track)
