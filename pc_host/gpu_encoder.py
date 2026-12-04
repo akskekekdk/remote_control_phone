@@ -1,0 +1,123 @@
+"""
+GPU(H.264) 인코딩 — AMD Radeon 등.
+
+aiortc 는 기본으로 CPU(libx264/VP8)로 인코딩한다. 4K 같은 큰 화면에선 CPU 가 병목이 되어
+렉이 생기므로, Windows 내장 Media Foundation 인코더(h264_mf)로 GPU 를 쓰게 한다.
+(PyAV 의 Windows 빌드에는 h264_amf/nvenc 가 없지만 h264_mf 는 있고,
+ AMD·NVIDIA·Intel 드라이버가 하드웨어 H.264 인코더를 MF 에 등록해 둔다.)
+
+안전장치: 하드웨어 인코더가 없거나 열기/시험 인코딩에 실패하면 원래의 CPU 인코더(libx264)로 자동 복귀한다.
+config.ini [video] encoder = auto(기본) | software
+"""
+
+import fractions
+
+import av
+from aiortc import RTCRtpSender
+from aiortc.codecs import h264 as _h264
+
+_GPU_CODEC = "h264_mf"
+# 위에서부터 시도. 앞쪽일수록 '원격 화면용 저지연' 설정. 드라이버가 거부하면 다음 후보로.
+_OPTION_SETS = [
+    {"hw_encoding": "1", "scenario": "display_remoting", "rate_control": "ld_vbr"},
+    {"hw_encoding": "1", "scenario": "display_remoting"},
+    {"hw_encoding": "1"},
+]
+_PIX_FMTS = ["yuv420p", "nv12"]
+
+_state = {"choice": None, "failed": False, "announced": False}
+_orig_create = _h264.create_encoder_context
+_orig_encode_frame = _h264.H264Encoder._encode_frame
+
+
+def _make(width, height, bitrate, opts, pix_fmt):
+    c = av.CodecContext.create(_GPU_CODEC, "w")
+    c.width = width
+    c.height = height
+    c.bit_rate = bitrate
+    c.pix_fmt = pix_fmt
+    c.framerate = fractions.Fraction(_h264.MAX_FRAME_RATE, 1)
+    c.time_base = fractions.Fraction(1, _h264.MAX_FRAME_RATE)
+    c.gop_size = 120          # 주기적 키프레임(끊겼다 복구할 때 빨리 회복)
+    try:
+        c.max_b_frames = 0    # B프레임 끔 = 지연 감소
+    except Exception:
+        pass
+    c.options = dict(opts)
+    c.open()
+    return c
+
+
+def _smoke_test(width, height, bitrate, opts, pix_fmt):
+    """열기만 되고 실제 인코딩은 실패하는 경우를 걸러내기 위해 몇 프레임 시험 인코딩."""
+    c = _make(width, height, bitrate, opts, pix_fmt)
+    fr = av.VideoFrame(width, height, "yuv420p")
+    for i in range(4):
+        fr.pts = i
+        fr.time_base = fractions.Fraction(1, _h264.MAX_FRAME_RATE)
+        list(c.encode(fr))
+
+
+def _open_gpu(width, height, bitrate):
+    if _state["choice"] is None:
+        for pix_fmt in _PIX_FMTS:
+            for opts in _OPTION_SETS:
+                try:
+                    _smoke_test(width, height, bitrate, opts, pix_fmt)
+                except Exception:
+                    continue
+                _state["choice"] = (opts, pix_fmt)
+                break
+            if _state["choice"]:
+                break
+        if _state["choice"] is None:
+            raise RuntimeError("하드웨어 H.264 인코더를 열 수 없음")
+    opts, pix_fmt = _state["choice"]
+    ctx = _make(width, height, bitrate, opts, pix_fmt)
+    if not _state["announced"]:
+        _state["announced"] = True
+        print(f"[인코더] GPU 인코딩 사용 ({_GPU_CODEC}, {pix_fmt}, {opts.get('scenario', '기본')})")
+    return ctx
+
+
+def _create_encoder_context(codec_name, width, height, bitrate):
+    # aiortc 는 먼저 "h264_omx" 를 시도하고 실패하면 "libx264" 로 간다. 첫 시도에 GPU 를 끼워 넣는다.
+    if codec_name == "h264_omx" and not _state["failed"]:
+        try:
+            return _open_gpu(width, height, bitrate), False
+        except Exception as e:  # noqa
+            _state["failed"] = True
+            print(f"[인코더] GPU 인코딩 불가 → CPU 로 진행 ({e})")
+    return _orig_create(codec_name, width, height, bitrate)
+
+
+def _safe_encode_frame(self, frame, force_keyframe):
+    """GPU 인코딩 도중 오류가 나면 CPU 인코더로 바꿔서 계속한다."""
+    try:
+        yield from _orig_encode_frame(self, frame, force_keyframe)
+    except Exception as e:  # noqa
+        if self.codec is not None and getattr(self.codec, "name", "") == _GPU_CODEC:
+            _state["failed"] = True
+            print(f"[인코더] GPU 인코딩 오류 → CPU 로 전환 ({e})")
+            self.codec = None
+            self.buffer_data = b""
+            self.buffer_pts = None
+            yield from _orig_encode_frame(self, frame, True)
+        else:
+            raise
+
+
+def install():
+    """aiortc 의 H.264 인코더 생성 경로를 GPU 우선으로 바꾼다. 한 번만 호출."""
+    _h264.create_encoder_context = _create_encoder_context
+    _h264.H264Encoder._encode_frame = _safe_encode_frame
+
+
+def prefer_h264(pc):
+    """SDP 협상에서 H.264 를 가장 앞에 둔다(폰이 지원 안 하면 나머지 코덱으로 자동 협상)."""
+    caps = RTCRtpSender.getCapabilities("video").codecs
+    h264 = [c for c in caps if c.mimeType.lower() == "video/h264"]
+    rest = [c for c in caps if c not in h264]
+    for t in pc.getTransceivers():
+        if t.kind == "video":
+            t.setCodecPreferences(h264 + rest)

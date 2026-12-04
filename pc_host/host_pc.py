@@ -60,8 +60,16 @@ except Exception as e:  # noqa
     sys.exit(1)
 
 
+# GPU 인코딩(선택). 불러오기 실패해도 CPU 인코딩으로 계속 동작한다.
+try:
+    import gpu_encoder
+except Exception as _e:  # noqa
+    gpu_encoder = None
+    print("[인코더] GPU 모듈을 불러오지 못해 CPU 로 진행:", _e)
+
+
 # 호스트 버전. pc_version.json 의 version 이 더 크면 자동 업데이트를 제안한다.
-HOST_VERSION = 3
+HOST_VERSION = 4
 VERSION_URL = "https://raw.githubusercontent.com/akskekekdk/remote_control_phone/main/pc_host/pc_version.json"
 
 # ---------------- 설정 읽기 ----------------
@@ -86,6 +94,8 @@ token =
 [video]
 max_dim = 1366
 fps = 20
+; 인코더: auto = GPU(AMD/NVIDIA/Intel) H.264 우선, 안 되면 CPU / software = CPU 만 사용
+encoder = auto
 """
 
 if not os.path.exists(CFG_PATH):
@@ -108,6 +118,7 @@ CF_KEY = CFG.get("cloudflare", "key_id", fallback="").strip()
 CF_TOKEN = CFG.get("cloudflare", "token", fallback="").strip()
 MAX_DIM = CFG.getint("video", "max_dim", fallback=1366)
 FPS = CFG.getint("video", "fps", fallback=20)
+ENCODER = CFG.get("video", "encoder", fallback="auto").strip().lower()
 
 if not ROOM or not PIN:
     print("config.ini 의 room(방코드) 과 pin 을 폰 앱과 똑같이 채워주세요.")
@@ -187,22 +198,21 @@ class ScreenTrack(VideoStreamTrack):
         if not hasattr(self._tl, "sct"):
             self._tl.sct = mss.mss()
         raw = self._tl.sct.grab(self._tl.sct.monitors[1])
-        img = np.asarray(raw)  # BGRA
-        img = img[:, :, [2, 1, 0]]  # BGR -> RGB
+        img = np.asarray(raw)  # BGRA (복사 없이 보기만)
         c = self.crop
         if c:
             H, W = img.shape[0], img.shape[1]
             cw = max(2, int(c[2] * W)); ch = max(2, int(c[3] * H))
             x0 = min(int(c[0] * W), W - cw); y0 = min(int(c[1] * H), H - ch)
-            img = img[y0:y0 + ch, x0:x0 + cw]
+            img = np.ascontiguousarray(img[y0:y0 + ch, x0:x0 + cw])
         h, w = img.shape[0], img.shape[1]
         m = max(w, h)
-        if self.max_dim and m > self.max_dim:
-            scale = self.max_dim / m
-            nw = (int(w * scale) // 2) * 2
-            nh = (int(h * scale) // 2) * 2
-            img = np.asarray(Image.fromarray(img).resize((nw, nh), Image.BILINEAR))
-        return np.ascontiguousarray(img)
+        scale = self.max_dim / m if (self.max_dim and m > self.max_dim) else 1.0
+        nw = max(2, (int(w * scale) // 2) * 2)
+        nh = max(2, (int(h * scale) // 2) * 2)
+        # 색변환(BGRA→YUV420)과 축소를 libswscale(C) 한 번에 처리. 4K 에서 RGB 변환+Pillow 대비 훨씬 빠름.
+        return VideoFrame.from_ndarray(img, format="bgra").reformat(
+            width=nw, height=nh, format="yuv420p")
 
     async def recv(self):
         interval = 1.0 / self.fps
@@ -213,8 +223,7 @@ class ScreenTrack(VideoStreamTrack):
         self._next = max(self._next + interval, time.monotonic())
 
         loop = asyncio.get_event_loop()
-        img = await loop.run_in_executor(self._exec, self._grab)
-        frame = VideoFrame.from_ndarray(img, format="rgb24")
+        frame = await loop.run_in_executor(self._exec, self._grab)
         frame.pts = int((time.monotonic() - self._start) * 90000)
         frame.time_base = fractions.Fraction(1, 90000)
         return frame
@@ -342,6 +351,11 @@ class Session:
         self.pc = RTCPeerConnection(RTCConfiguration(iceServers=self.ice_servers))
         self.track = ScreenTrack(MAX_DIM, FPS)
         self.pc.addTrack(self.track)
+        if gpu_encoder and ENCODER != "software":
+            try:
+                gpu_encoder.prefer_h264(self.pc)  # H.264 를 앞에 둬야 GPU 인코더가 쓰인다
+            except Exception as e:  # noqa
+                print("[인코더] H.264 우선 설정 실패(기본 코덱 사용):", e)
         self.channel = self.pc.createDataChannel("input")
 
         track = self.track
@@ -517,6 +531,10 @@ if __name__ == "__main__":
     try:
         print(f"원격조종 PC 호스트 v{HOST_VERSION}")
         show_updated_notice()
+        if gpu_encoder and ENCODER != "software":
+            gpu_encoder.install()
+        else:
+            print("[인코더] CPU 인코딩(software)")
         check_update()
         asyncio.run(run())
     except KeyboardInterrupt:
