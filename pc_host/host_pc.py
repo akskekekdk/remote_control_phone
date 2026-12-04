@@ -54,6 +54,7 @@ try:
     from pynput.keyboard import Key, Controller as Keyboard
     from hangul import HangulComposer
     from capture import Capturer
+    from convert import Converter
 except Exception as e:  # noqa
     print("필요한 패키지가 없습니다. run.bat 로 실행하면 자동 설치됩니다.")
     print("수동 설치: pip install -r requirements.txt")
@@ -109,6 +110,18 @@ def _selftest():
             width=1366, height=768, format="yuv420p")
         assert (f.width, f.height) == (1366, 768)
 
+    def _banded():
+        import convert as _cv
+        rng = np.random.default_rng(1)
+        img = rng.integers(0, 256, (720, 1280, 4), dtype=np.uint8)
+        pool = concurrent.futures.ThreadPoolExecutor(max_workers=3)
+        for fmt in ("nv12", "yuv420p"):
+            a = _cv.convert_single(img, 1280, 720, fmt)
+            b = _cv.convert_banded(img, fmt, pool, 3)
+            for pa, pb in zip(a.planes, b.planes):
+                assert bytes(pa)[:pa.line_size * pa.height] == bytes(pb)[:pb.line_size * pb.height], fmt
+        pool.shutdown()
+
     def _gpu_codec():
         _av.codec.Codec("h264_mf", "w")
         return "h264_mf 있음"
@@ -123,6 +136,7 @@ def _selftest():
     check("한글 조합", _hangul, True)
     check("CPU H.264 인코딩", _cpu_encode, True)
     check("4K→1366 변환", _convert, True)
+    check("병렬 변환 일치", _banded, True)
     check("gpu_encoder 모듈 포함", _gpu_module, True)
     check("Capturer 모듈 포함", lambda: Capturer("mss") and None, True)
     check("h264_mf 코덱(GPU 인코더)", _gpu_codec, False)
@@ -136,7 +150,7 @@ if "--selftest" in sys.argv:
 
 
 # 호스트 버전. pc_version.json 의 version 이 더 크면 자동 업데이트를 제안한다.
-HOST_VERSION = 11
+HOST_VERSION = 12
 VERSION_URL = "https://raw.githubusercontent.com/akskekekdk/remote_control_phone/main/pc_host/pc_version.json"
 
 # ---------------- 설정 읽기 ----------------
@@ -173,6 +187,8 @@ dim_fast = 2560
 dim_ultra = 3840
 ; 화면 캡처: auto = DXGI(GPU, 빠름) 우선·안 되면 mss / mss = 항상 mss(CPU)
 capture = auto
+; 4K 변환에 쓸 쓰레드 수. 0 = 자동(CPU 코어 수, 최대 4), 1 = 병렬 끔
+convert_threads = 0
 """
 
 if not os.path.exists(CFG_PATH):
@@ -202,6 +218,8 @@ DIM_TIERS = [CFG.getint("video", k, fallback=v) for k, v in
              (("dim_saver", 1366), ("dim_standard", 1920), ("dim_fast", 2560), ("dim_ultra", 3840))]
 CAPTURE = CFG.get("video", "capture", fallback="auto").strip().lower()
 CAPTURER = Capturer(CAPTURE)   # 캡처 전용 쓰레드 1개를 모든 접속이 공유
+CONVERTER = Converter(CFG.getint("video", "convert_threads", fallback=0))   # 0 = 자동(코어 수, 최대 4)
+CONV_EXEC = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="convert-main")
 
 if not ROOM or not PIN:
     print("config.ini 의 room(방코드) 과 pin 을 폰 앱과 똑같이 채워주세요.")
@@ -261,7 +279,9 @@ class ScreenTrack(VideoStreamTrack):
         self._next = time.monotonic()
         self._exec = CAPTURER.exec     # 캡처 전용 쓰레드(공유)
         self._task = None              # 미리 캡처해 두는 다음 프레임
-        self._avg_grab = 0.03          # 최근 캡처+변환 평균 소요(초)
+        self._raw_task = None          # 미리 캡처해 두는 다음 화면(1단계)
+        self._avg_cap = 0.02           # 최근 캡처 평균 소요(초)
+        self._avg_conv = 0.02          # 최근 변환 평균 소요(초)
         self._st_t0 = time.monotonic()
         self._st_n = 0
         self._st_cap = 0.0
@@ -285,37 +305,52 @@ class ScreenTrack(VideoStreamTrack):
             max(0.0, min(0.98, x)), max(0.0, min(0.98, y)),
             max(0.02, min(1.0, w)), max(0.02, min(1.0, h)))
 
-    def _grab(self):
+    def _capture(self):
+        """1단계(캡처 쓰레드): 화면을 BGRA 로 가져와 선택 영역만 잘라냄."""
         t0 = time.perf_counter()
         img = CAPTURER.grab(self.mon)  # BGRA
-        t1 = time.perf_counter()
         c = self.crop
         if c:
             H, W = img.shape[0], img.shape[1]
             cw = max(2, int(c[2] * W)); ch = max(2, int(c[3] * H))
             x0 = min(int(c[0] * W), W - cw); y0 = min(int(c[1] * H), H - ch)
             img = np.ascontiguousarray(img[y0:y0 + ch, x0:x0 + cw])
+        return img, time.perf_counter() - t0
+
+    def _convert(self, img):
+        """2단계(변환 쓰레드): 목표 크기·형식으로 변환. 원본 크기면 여러 코어로 나눠서 변환."""
+        t0 = time.perf_counter()
         h, w = img.shape[0], img.shape[1]
         m = max(w, h)
         scale = self.max_dim / m if (self.max_dim and m > self.max_dim) else 1.0
         nw = max(2, (int(w * scale) // 2) * 2)
         nh = max(2, (int(h * scale) // 2) * 2)
-        # 색변환(BGRA→YUV420)과 축소를 libswscale(C) 한 번에 처리. 4K 에서 RGB 변환+Pillow 대비 훨씬 빠름.
         fmt = gpu_encoder.frame_format() if gpu_encoder else "yuv420p"   # GPU 인코더가 바로 받는 형식(NV12)
-        frame = VideoFrame.from_ndarray(img, format="bgra").reformat(
-            width=nw, height=nh, format=fmt)
-        return frame, t1 - t0, time.perf_counter() - t1
+        frame = CONVERTER.convert(img, nw, nh, fmt)
+        return frame, time.perf_counter() - t0
 
-    async def _prefetch(self):
-        # 다음 프레임이 나갈 시각보다 '캡처에 걸리는 시간'만큼 먼저 캡처를 시작한다.
-        # → 프레임이 낡지 않으면서, 캡처가 현재 프레임의 인코딩과 겹쳐서 진행된다.
-        delay = self._next - self._avg_grab - time.monotonic()
+    async def _next_raw(self):
+        # 다음 프레임이 나갈 시각에 맞춰 캡처 시작 시점을 정한다(캡처+변환 소요만큼 앞당김).
+        # 밀려 있을 땐(느린 화면) 기다리지 않고 바로 시작한다.
+        delay = (self._next + 1.0 / self.fps) - self._avg_cap - self._avg_conv - time.monotonic()
         if delay > 0:
             await asyncio.sleep(delay)
         loop = asyncio.get_running_loop()
-        frame, tc, tv = await loop.run_in_executor(self._exec, self._grab)
-        self._avg_grab = self._avg_grab * 0.8 + (tc + tv) * 0.2
+        img, tc = await loop.run_in_executor(self._exec, self._capture)
+        self._avg_cap = self._avg_cap * 0.8 + tc * 0.2
         self._st_cap += tc
+        return img
+
+    async def _prefetch(self):
+        # 캡처(1단계)와 변환(2단계)을 파이프라인으로 겹친다:
+        #  이 프레임을 변환하는 동안 다음 프레임 캡처가 이미 진행 중이라 한 단계씩 차례로 하는 것보다 빠르다.
+        if self._raw_task is None:
+            self._raw_task = asyncio.ensure_future(self._next_raw())
+        img = await self._raw_task
+        self._raw_task = asyncio.ensure_future(self._next_raw())
+        loop = asyncio.get_running_loop()
+        frame, tv = await loop.run_in_executor(CONV_EXEC, self._convert, img)
+        self._avg_conv = self._avg_conv * 0.8 + tv * 0.2
         self._st_conv += tv
         return frame
 
@@ -357,9 +392,11 @@ class ScreenTrack(VideoStreamTrack):
         return frame
 
     def stop(self):
-        t, self._task = self._task, None
-        if t is not None and not t.done():
-            t.cancel()
+        for name in ("_task", "_raw_task"):
+            t = getattr(self, name, None)
+            setattr(self, name, None)
+            if t is not None and not t.done():
+                t.cancel()
         super().stop()
 
 
