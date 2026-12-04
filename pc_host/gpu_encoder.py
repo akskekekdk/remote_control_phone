@@ -25,7 +25,7 @@ _OPTION_SETS = [
     {"hw_encoding": "1", "scenario": "display_remoting"},
     {"hw_encoding": "1"},
 ]
-_PIX_FMTS = ["yuv420p", "nv12"]
+_PIX_FMTS = ["nv12", "yuv420p"]   # MF 인코더는 NV12 가 기본 입력 → 먼저 시도(실패한 후보를 거치느라 시작이 늦어지지 않게)
 
 _state = {"choice": None, "failed": False, "announced": False}
 _stats = {"t": 0.0, "n": 0}   # 인코딩에 걸린 시간 측정(성능 로그용)
@@ -36,6 +36,7 @@ _stats = {"t": 0.0, "n": 0}   # 인코딩에 걸린 시간 측정(성능 로그�
 _cfg = {"max": 9_000_000, "bitrate": 5_000_000, "current": 5_000_000, "rebuilt_at": 0.0}
 _DOWN_RATIO, _UP_RATIO = 0.6, 1.6          # 목표가 현재의 60% 미만이면 낮추고, 160% 초과면 올린다
 _DOWN_COOLDOWN, _UP_COOLDOWN = 8.0, 30.0   # 초: 재생성 최소 간격
+_WARMUP = 25.0   # 초: 접속 직후엔 낮추지 않는다(수신측 대역폭 추정이 낮게 시작해 올라가는 구간이라 혼잡이 아님)
 _orig_create = _h264.create_encoder_context
 _orig_encode_frame = _h264.H264Encoder._encode_frame
 
@@ -115,10 +116,14 @@ def _safe_encode_frame(self, frame, force_keyframe):
         remb = getattr(self, "_gpu_remb_seen", False)
         if tgt != _h264.DEFAULT_BITRATE:
             remb = self._gpu_remb_seen = True   # 수신측이 대역폭 추정(REMB)을 보내기 시작함
-        since = time.monotonic() - _cfg["rebuilt_at"]
+        now = time.monotonic()
+        if not hasattr(self, "_gpu_born"):
+            self._gpu_born = now
+        since = now - _cfg["rebuilt_at"]
+        warm = now - self._gpu_born > _WARMUP
         if abs(_cfg["current"] - cur) > cur * 0.1:
             self.target_bitrate = _cfg["current"]   # 폰에서 화질 단계를 바꿈 → 그 값으로 인코더 재시작
-        elif remb and tgt < cur * _DOWN_RATIO and since > _DOWN_COOLDOWN:
+        elif remb and warm and tgt < cur * _DOWN_RATIO and since > _DOWN_COOLDOWN:
             _cfg["current"] = max(500_000, int(tgt))             # 혼잡이 확실 → 낮춰서 재시작
         elif remb and tgt > cur * _UP_RATIO and cur < _cfg["bitrate"] and since > _UP_COOLDOWN:
             _cfg["current"] = min(_cfg["bitrate"], int(tgt))     # 회복 → 천천히 올림
@@ -152,6 +157,12 @@ def take_stats():
     n, t = _stats["n"], _stats["t"]
     _stats["t"], _stats["n"] = 0.0, 0
     return (t / n * 1000) if n else None
+
+
+def frame_format():
+    """GPU 인코더가 그대로 받는 픽셀 형식. 이 형식으로 변환해 넘기면 인코더 안에서 또 변환하지 않는다."""
+    choice = _state["choice"]
+    return choice[1] if choice and not _state["failed"] else "yuv420p"
 
 
 def set_cap(bitrate_bps):

@@ -136,7 +136,7 @@ if "--selftest" in sys.argv:
 
 
 # 호스트 버전. pc_version.json 의 version 이 더 크면 자동 업데이트를 제안한다.
-HOST_VERSION = 9
+HOST_VERSION = 10
 VERSION_URL = "https://raw.githubusercontent.com/akskekekdk/remote_control_phone/main/pc_host/pc_version.json"
 
 # ---------------- 설정 읽기 ----------------
@@ -301,8 +301,9 @@ class ScreenTrack(VideoStreamTrack):
         nw = max(2, (int(w * scale) // 2) * 2)
         nh = max(2, (int(h * scale) // 2) * 2)
         # 색변환(BGRA→YUV420)과 축소를 libswscale(C) 한 번에 처리. 4K 에서 RGB 변환+Pillow 대비 훨씬 빠름.
+        fmt = gpu_encoder.frame_format() if gpu_encoder else "yuv420p"   # GPU 인코더가 바로 받는 형식(NV12)
         frame = VideoFrame.from_ndarray(img, format="bgra").reformat(
-            width=nw, height=nh, format="yuv420p")
+            width=nw, height=nh, format=fmt)
         return frame, t1 - t0, time.perf_counter() - t1
 
     async def _prefetch(self):
