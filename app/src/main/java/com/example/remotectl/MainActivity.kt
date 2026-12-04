@@ -48,7 +48,26 @@ class MainActivity : AppCompatActivity() {
             quickConnect()
         }
 
+        showUpdatedNoticeIfAny()
         checkUpdate(manual = false)
+    }
+
+    /** 직전 실행보다 버전이 올라갔으면 "업데이트됐다"고 알려준다. */
+    private fun showUpdatedNoticeIfAny() {
+        val last = prefs.get(Prefs.LAST_VERSION_CODE, "0").toIntOrNull() ?: 0
+        val now = BuildConfig.VERSION_CODE
+        prefs.put(Prefs.LAST_VERSION_CODE, now.toString())
+        if (last == 0 || last >= now) return   // 첫 설치이거나 변동 없음
+        val notes = if (prefs.get(Prefs.PENDING_UPDATE_CODE) == now.toString())
+            prefs.get(Prefs.PENDING_UPDATE_NOTES) else ""
+        prefs.put(Prefs.PENDING_UPDATE_CODE, "")
+        prefs.put(Prefs.PENDING_UPDATE_NOTES, "")
+        AlertDialog.Builder(this)
+            .setTitle("업데이트 완료")
+            .setMessage("v${BuildConfig.VERSION_NAME} 버전으로 업데이트되었습니다." +
+                if (notes.isBlank()) "" else "\n\n$notes")
+            .setPositiveButton("확인", null)
+            .show()
     }
 
     // 앱이 이미 실행 중일 때 위젯을 누르면 여기로 들어온다
@@ -108,7 +127,8 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     b.txtVersion.text = "v${BuildConfig.VERSION_NAME}"
                     if (info == null) { if (manual) toast("최신 버전입니다") }
-                    else showUpdateDialog(info)
+                    else if (manual || !canAutoInstall()) showUpdateDialog(info)
+                    else autoUpdate(info)
                 }
             },
             onError = { msg ->
@@ -120,13 +140,29 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    /** '알 수 없는 앱 설치' 권한이 있어야 자동으로 받아 설치할 수 있다. */
+    private fun canAutoInstall(): Boolean =
+        android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O ||
+            packageManager.canRequestPackageInstalls()
+
+    /** 확인창 없이 바로 내려받아 설치 화면까지 띄운다. */
+    private fun autoUpdate(info: UpdateManager.Info) {
+        toast("새 버전 v${info.versionName} 자동 업데이트 중…")
+        startDownload(info)
+    }
+
+    private fun startDownload(info: UpdateManager.Info) {
+        // 설치 후 첫 실행에서 보여줄 변경 내용을 미리 저장
+        prefs.put(Prefs.PENDING_UPDATE_CODE, info.versionCode.toString())
+        prefs.put(Prefs.PENDING_UPDATE_NOTES, info.notes)
+        UpdateManager.downloadAndInstall(this, info) { s -> runOnUiThread { toast(s) } }
+    }
+
     private fun showUpdateDialog(info: UpdateManager.Info) {
         AlertDialog.Builder(this)
             .setTitle("새 버전 ${info.versionName}")
             .setMessage(if (info.notes.isBlank()) "업데이트가 있습니다." else info.notes)
-            .setPositiveButton("업데이트") { _, _ ->
-                UpdateManager.downloadAndInstall(this, info) { s -> runOnUiThread { toast(s) } }
-            }
+            .setPositiveButton("업데이트") { _, _ -> startDownload(info) }
             .setNegativeButton("나중에", null)
             .show()
     }

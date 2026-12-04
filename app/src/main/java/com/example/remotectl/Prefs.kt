@@ -39,5 +39,9 @@ class Prefs(context: Context) {
         const val FORCE_RELAY = "force_relay"
         // 조종 세션 진행 중 표시("1") — 앱이 백그라운드에서 종료돼도 복귀 시 자동 재접속
         const val SESSION_ACTIVE = "session_active"
+        // 업데이트 완료 안내용: 마지막으로 실행한 versionCode, 설치 예정 버전의 변경 내용
+        const val LAST_VERSION_CODE = "last_version_code"
+        const val PENDING_UPDATE_CODE = "pending_update_code"
+        const val PENDING_UPDATE_NOTES = "pending_update_notes"
     }
 }
