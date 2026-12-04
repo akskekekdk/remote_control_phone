@@ -403,7 +403,7 @@ async def run():
         lp.default_exception_handler(ctx)
     loop.set_exception_handler(_quiet_handler)
 
-    print(f"[시작] 방코드={ROOM}  PIN 설정됨  신호서버={SIGNAL_URL}")
+    print(f"[시작] v{HOST_VERSION}  방코드={ROOM}  PIN 설정됨  신호서버={SIGNAL_URL}")
     print("폰 앱에서 같은 방코드/PIN 으로 '인터넷'으로 접속하세요. (Ctrl+C 로 종료)")
 
     while True:
@@ -506,6 +506,7 @@ def check_update():
 
 if __name__ == "__main__":
     try:
+        print(f"원격조종 PC 호스트 v{HOST_VERSION}")
         show_updated_notice()
         check_update()
         asyncio.run(run())
