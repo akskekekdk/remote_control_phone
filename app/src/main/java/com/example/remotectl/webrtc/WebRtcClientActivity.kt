@@ -470,6 +470,20 @@ class WebRtcClientActivity : AppCompatActivity() {
             // host 가 만든 입력용 데이터채널 수신 → 이 채널로 입력을 보낸다
             override fun onDataChannel(dc: DataChannel) {
                 dataChannel = dc
+                // 채널이 '열리는 순간' 화질·영역 설정을 보낸다. (영상이 먼저 나오고 채널이 늦게 열리면
+                // 첫 영상 0.5초 뒤 보내던 설정이 버려져서, 그 접속 내내 PC 기본값으로 보내지는 문제가 있었다)
+                dc.registerObserver(object : DataChannel.Observer {
+                    override fun onBufferedAmountChange(previousAmount: Long) {}
+                    override fun onStateChange() {
+                        if (dc.state() == DataChannel.State.OPEN) {
+                            mainHandler.post { sendQuality(); sendCropSync() }
+                        }
+                    }
+                    override fun onMessage(buffer: DataChannel.Buffer?) {}
+                })
+                if (dc.state() == DataChannel.State.OPEN) {
+                    mainHandler.post { sendQuality(); sendCropSync() }
+                }
             }
         })
 

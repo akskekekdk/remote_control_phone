@@ -136,7 +136,7 @@ if "--selftest" in sys.argv:
 
 
 # 호스트 버전. pc_version.json 의 version 이 더 크면 자동 업데이트를 제안한다.
-HOST_VERSION = 8
+HOST_VERSION = 9
 VERSION_URL = "https://raw.githubusercontent.com/akskekekdk/remote_control_phone/main/pc_host/pc_version.json"
 
 # ---------------- 설정 읽기 ----------------
@@ -159,8 +159,9 @@ key_id =
 token =
 
 [video]
-max_dim = 1366
-fps = 20
+; 폰에서 화질 설정이 오기 전(또는 못 받았을 때) 쓰는 시작값: 화면 긴 변(px)과 초당 프레임
+start_dim = 1920
+start_fps = 30
 ; 인코더: auto = GPU(AMD/NVIDIA/Intel) H.264 우선, 안 되면 CPU / software = CPU 만 사용
 encoder = auto
 ; GPU 인코딩 최대 전송량(kbps). 실제 값은 폰에서 고른 화질 단계(0.8/2.5/5/9Mbps)를 따르되 이 값을 넘지 않음.
@@ -192,8 +193,8 @@ ROOM = CFG.get("signaling", "room", fallback="").strip()
 PIN = CFG.get("signaling", "pin", fallback="").strip()
 CF_KEY = CFG.get("cloudflare", "key_id", fallback="").strip()
 CF_TOKEN = CFG.get("cloudflare", "token", fallback="").strip()
-MAX_DIM = CFG.getint("video", "max_dim", fallback=1366)
-FPS = CFG.getint("video", "fps", fallback=20)
+MAX_DIM = CFG.getint("video", "start_dim", fallback=1920)
+FPS = CFG.getint("video", "start_fps", fallback=30)
 ENCODER = CFG.get("video", "encoder", fallback="auto").strip().lower()
 BITRATE_KBPS = CFG.getint("video", "bitrate_kbps", fallback=9000)
 # 폰 화질 단계(데이터절약/표준/고속/초고속)별 화면 긴 변 최대 해상도(px). 글자를 확대해서 볼 땐 키운다.
@@ -266,11 +267,13 @@ class ScreenTrack(VideoStreamTrack):
         self._st_cap = 0.0
         self._st_conv = 0.0
         self._st_first = True
+        self.quality_set = False       # 폰에서 화질 설정을 받았는지(진단용)
         # 주 모니터 좌표(입력 매핑에 사용)
         with mss.mss() as s:
             self.mon = dict(s.monitors[1])
 
     def set_quality(self, max_dim, fps):
+        self.quality_set = True
         if max_dim:
             self.max_dim = max_dim
         if fps:
@@ -322,9 +325,14 @@ class ScreenTrack(VideoStreamTrack):
             return
         fps = self._st_n / dt
         if self._st_first or fps < self.fps * 0.9:   # 처음 한 번, 이후엔 목표보다 느릴 때만 알림
+            enc = gpu_encoder.take_stats() if gpu_encoder else None
+            enc_txt = f" + 인코딩 {enc:.0f}ms" if enc is not None else ""
             print(f"[성능] {CAPTURER.backend} 캡처 {self._st_cap / self._st_n * 1000:.0f}ms"
-                  f" + 변환 {self._st_conv / self._st_n * 1000:.0f}ms"
-                  f" → 실제 {fps:.0f}fps (목표 {self.fps}fps)")
+                  f" + 변환 {self._st_conv / self._st_n * 1000:.0f}ms{enc_txt}"
+                  f" → 실제 {fps:.0f}fps (목표 {self.fps}fps, {self.max_dim}px)")
+            if self._st_first and not self.quality_set:
+                print("[화질] 폰에서 화질 설정을 아직 받지 못했어요 → 시작값 사용 "
+                      "(폰의 화질 버튼을 한 번 눌러 보세요)")
         self._st_first = False
         self._st_t0 = time.monotonic()
         self._st_n = 0

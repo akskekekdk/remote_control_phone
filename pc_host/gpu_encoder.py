@@ -12,6 +12,7 @@ config.ini [video] encoder = auto(기본) | software
 
 import fractions
 import time
+from time import perf_counter as _pc
 
 import av
 from aiortc import RTCRtpSender
@@ -27,6 +28,7 @@ _OPTION_SETS = [
 _PIX_FMTS = ["yuv420p", "nv12"]
 
 _state = {"choice": None, "failed": False, "announced": False}
+_stats = {"t": 0.0, "n": 0}   # 인코딩에 걸린 시간 측정(성능 로그용)
 # GPU 인코더는 비트레이트를 거의 고정한다. aiortc 는 목표 전송량이 10% 넘게 변하면 인코더를 새로 만드는데,
 # 그러면 키프레임이 다시 나가 끊기고 로그도 계속 뜬다. 그래서 '혼잡이 확실할 때만' 낮추고 회복되면 천천히 올린다.
 #   max : 설정 파일의 최대치   bitrate : 폰이 고른 화질의 상한   current : 지금 인코더에 쓸 값
@@ -136,6 +138,22 @@ def _safe_encode_frame(self, frame, force_keyframe):
             raise
 
 
+def _timed_encode_frame(self, frame, force_keyframe):
+    t0 = _pc()
+    try:
+        yield from _safe_encode_frame(self, frame, force_keyframe)
+    finally:
+        _stats["t"] += _pc() - t0
+        _stats["n"] += 1
+
+
+def take_stats():
+    """마지막 호출 이후 평균 인코딩 시간(ms). 측정값이 없으면 None."""
+    n, t = _stats["n"], _stats["t"]
+    _stats["t"], _stats["n"] = 0.0, 0
+    return (t / n * 1000) if n else None
+
+
 def set_cap(bitrate_bps):
     """폰에서 고른 화질 단계의 전송량으로 상한을 바꾼다(설정 파일의 최대치를 넘지 않음)."""
     cap = max(500_000, min(int(bitrate_bps), _cfg["max"]))
@@ -148,11 +166,11 @@ def install(max_kbps=9000):
     _cfg["bitrate"] = _cfg["current"] = min(_cfg["max"], 5_000_000)   # 폰 기본 화질(고속, 5Mbps)
     _h264.MAX_BITRATE = max(_h264.MAX_BITRATE, _cfg["max"])  # aiortc 기본 상한(3Mbps)보다 높게
     try:
-        av.logging.set_level(av.logging.ERROR)   # ffmpeg 의 "MFT name: …" 같은 정보 로그 숨김
+        av.logging.set_level(av.logging.PANIC)   # ffmpeg 의 정보/오류 로그("MFT name", "format negotiation failed" 등) 숨김. 실패는 예외로 처리됨
     except Exception:
         pass
     _h264.create_encoder_context = _create_encoder_context
-    _h264.H264Encoder._encode_frame = _safe_encode_frame
+    _h264.H264Encoder._encode_frame = _timed_encode_frame
 
 
 def prefer_h264(pc):
