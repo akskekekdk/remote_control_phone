@@ -1,6 +1,6 @@
 {
-  "versionCode": 56,
-  "versionName": "2.45",
+  "versionCode": 57,
+  "versionName": "2.46",
   "apkUrl": "https://github.com/akskekekdk/remote_control_phone/raw/main/dist/app-release.apk",
-  "notes": "핀치 줌 비율 유지 — 확대해둔 상태로 앱을 껐다 켜거나 재접속해도 그 확대 비율/위치가 그대로 복원됩니다. (영역 적용/전체보기 누르면 줌은 초기화)"
+  "notes": "접속할 때 화질·영역 설정이 PC에 전달되지 않아 PC 기본 화질로 고정되던 문제를 수정했습니다. (데이터채널이 열리는 순간 전송) 이제 폰에서 고른 화질(고속/초고속 등)이 접속 직후부터 적용됩니다."
 }
