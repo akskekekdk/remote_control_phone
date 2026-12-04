@@ -69,7 +69,7 @@ except Exception as _e:  # noqa
 
 
 # 호스트 버전. pc_version.json 의 version 이 더 크면 자동 업데이트를 제안한다.
-HOST_VERSION = 4
+HOST_VERSION = 5
 VERSION_URL = "https://raw.githubusercontent.com/akskekekdk/remote_control_phone/main/pc_host/pc_version.json"
 
 # ---------------- 설정 읽기 ----------------
@@ -96,6 +96,8 @@ max_dim = 1366
 fps = 20
 ; 인코더: auto = GPU(AMD/NVIDIA/Intel) H.264 우선, 안 되면 CPU / software = CPU 만 사용
 encoder = auto
+; GPU 인코딩 전송량(kbps, 고정). 낮추면 가볍고 높이면 선명.
+bitrate_kbps = 3000
 """
 
 if not os.path.exists(CFG_PATH):
@@ -119,6 +121,7 @@ CF_TOKEN = CFG.get("cloudflare", "token", fallback="").strip()
 MAX_DIM = CFG.getint("video", "max_dim", fallback=1366)
 FPS = CFG.getint("video", "fps", fallback=20)
 ENCODER = CFG.get("video", "encoder", fallback="auto").strip().lower()
+BITRATE_KBPS = CFG.getint("video", "bitrate_kbps", fallback=3000)
 
 if not ROOM or not PIN:
     print("config.ini 의 room(방코드) 과 pin 을 폰 앱과 똑같이 채워주세요.")
@@ -532,7 +535,7 @@ if __name__ == "__main__":
         print(f"원격조종 PC 호스트 v{HOST_VERSION}")
         show_updated_notice()
         if gpu_encoder and ENCODER != "software":
-            gpu_encoder.install()
+            gpu_encoder.install(BITRATE_KBPS)
         else:
             print("[인코더] CPU 인코딩(software)")
         check_update()

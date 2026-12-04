@@ -26,6 +26,9 @@ _OPTION_SETS = [
 _PIX_FMTS = ["yuv420p", "nv12"]
 
 _state = {"choice": None, "failed": False, "announced": False}
+# GPU 인코더는 비트레이트를 고정한다. aiortc 는 목표 전송량이 10% 넘게 변하면 인코더를 새로 만드는데,
+# 그러면 키프레임이 다시 나가 끊기고 로그도 계속 뜬다.
+_cfg = {"bitrate": 3_000_000}
 _orig_create = _h264.create_encoder_context
 _orig_encode_frame = _h264.H264Encoder._encode_frame
 
@@ -73,10 +76,14 @@ def _open_gpu(width, height, bitrate):
         if _state["choice"] is None:
             raise RuntimeError("하드웨어 H.264 인코더를 열 수 없음")
     opts, pix_fmt = _state["choice"]
+    bitrate = _cfg["bitrate"]
     ctx = _make(width, height, bitrate, opts, pix_fmt)
     if not _state["announced"]:
         _state["announced"] = True
-        print(f"[인코더] GPU 인코딩 사용 ({_GPU_CODEC}, {pix_fmt}, {opts.get('scenario', '기본')})")
+        print(f"[인코더] GPU 인코딩 사용 ({_GPU_CODEC}, {pix_fmt}, {opts.get('scenario', '기본')}, "
+              f"{bitrate // 1000}kbps 고정)")
+    else:
+        print(f"[인코더] 재시작 {width}x{height} (해상도 변경)")
     return ctx
 
 
@@ -93,6 +100,10 @@ def _create_encoder_context(codec_name, width, height, bitrate):
 
 def _safe_encode_frame(self, frame, force_keyframe):
     """GPU 인코딩 도중 오류가 나면 CPU 인코더로 바꿔서 계속한다."""
+    c = self.codec
+    if (c is not None and getattr(c, "name", "") == _GPU_CODEC
+            and frame.width == c.width and frame.height == c.height):
+        self.target_bitrate = c.bit_rate   # 목표 전송량 변동을 무시 → 인코더 재생성 방지
     try:
         yield from _orig_encode_frame(self, frame, force_keyframe)
     except Exception as e:  # noqa
@@ -107,8 +118,13 @@ def _safe_encode_frame(self, frame, force_keyframe):
             raise
 
 
-def install():
+def install(bitrate_kbps=3000):
     """aiortc 의 H.264 인코더 생성 경로를 GPU 우선으로 바꾼다. 한 번만 호출."""
+    _cfg["bitrate"] = max(500, int(bitrate_kbps)) * 1000
+    try:
+        av.logging.set_level(av.logging.ERROR)   # ffmpeg 의 "MFT name: …" 같은 정보 로그 숨김
+    except Exception:
+        pass
     _h264.create_encoder_context = _create_encoder_context
     _h264.H264Encoder._encode_frame = _safe_encode_frame
 
