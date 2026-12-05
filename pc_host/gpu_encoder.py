@@ -50,7 +50,7 @@ def _make(width, height, bitrate, opts, pix_fmt):
     c.pix_fmt = pix_fmt
     c.framerate = fractions.Fraction(_h264.MAX_FRAME_RATE, 1)
     c.time_base = fractions.Fraction(1, _h264.MAX_FRAME_RATE)
-    c.gop_size = 120          # 주기적 키프레임(끊겼다 복구할 때 빨리 회복)
+    c.gop_size = 240          # 주기적 키프레임(4K 키프레임은 커서 자주 보내면 유실이 늘어남)
     try:
         c.max_b_frames = 0    # B프레임 끔 = 지연 감소
     except Exception:
@@ -168,7 +168,11 @@ def frame_format():
 
 
 _LOSS_HI, _LOSS_OK = 0.04, 0.01     # 폰이 알려준 패킷 손실률: 4% 넘으면 줄이고, 1% 미만이 이어지면 천천히 올림
-_ADAPT_GAP, _CLEAN_SEC, _MIN_BR = 6.0, 20.0, 1_000_000
+_ADAPT_GAP, _CLEAN_SEC, _MIN_BR = 6.0, 20.0, 1_500_000
+
+
+def current_bitrate():
+    return _cfg["current"]
 
 
 def adapt_to_loss(fraction_lost):
@@ -181,7 +185,7 @@ def adapt_to_loss(fraction_lost):
         _cfg["loss_until"] = now + 60.0
         if now - _cfg["adapt_at"] >= _ADAPT_GAP and cur > _MIN_BR:
             _cfg["adapt_at"] = now
-            _cfg["current"] = max(_MIN_BR, int(cur * 0.7))
+            _cfg["current"] = max(_MIN_BR, int(cur * 0.8))
             return cur // 1000, _cfg["current"] // 1000
         return None
     if fraction_lost < _LOSS_OK:

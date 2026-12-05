@@ -45,6 +45,7 @@ jobs:
           --hidden-import gpu_encoder
           --hidden-import capture
           --hidden-import convert
+          --hidden-import pacer
           --collect-all dxcam
           --collect-all comtypes
           pc_host/host_pc.py

@@ -55,6 +55,7 @@ try:
     from hangul import HangulComposer
     from capture import Capturer
     from convert import Converter
+    import pacer
 except Exception as e:  # noqa
     print("필요한 패키지가 없습니다. run.bat 로 실행하면 자동 설치됩니다.")
     print("수동 설치: pip install -r requirements.txt")
@@ -137,6 +138,7 @@ def _selftest():
     check("CPU H.264 인코딩", _cpu_encode, True)
     check("4K→1366 변환", _convert, True)
     check("병렬 변환 일치", _banded, True)
+    check("pacer 모듈 포함", lambda: pacer.limit_keyframe_requests() or None, True)
     check("gpu_encoder 모듈 포함", _gpu_module, True)
     check("Capturer 모듈 포함", lambda: Capturer("mss") and None, True)
     check("h264_mf 코덱(GPU 인코더)", _gpu_codec, False)
@@ -150,7 +152,7 @@ if "--selftest" in sys.argv:
 
 
 # 호스트 버전. pc_version.json 의 version 이 더 크면 자동 업데이트를 제안한다.
-HOST_VERSION = 18
+HOST_VERSION = 19
 VERSION_URL = "https://raw.githubusercontent.com/akskekekdk/remote_control_phone/main/pc_host/pc_version.json"
 
 # ---------------- 설정 읽기 ----------------
@@ -567,6 +569,12 @@ class Session:
         self.pc = RTCPeerConnection(RTCConfiguration(iceServers=self.ice_servers))
         self.track = ScreenTrack(MAX_DIM, FPS)
         self.pc.addTrack(self.track)
+        try:
+            for snd in self.pc.getSenders():
+                if gpu_encoder:
+                    pacer.pace(snd.transport, gpu_encoder.current_bitrate)   # 패킷을 고르게 전송(유실 방지)
+        except Exception as e:  # noqa
+            print("[전송] 페이싱 설정 실패(기본 전송):", e)
         if gpu_encoder and ENCODER != "software":
             try:
                 gpu_encoder.prefer_h264(self.pc)  # H.264 를 앞에 둬야 GPU 인코더가 쓰인다
@@ -610,6 +618,8 @@ class Session:
                 for st in (await pc.getStats()).values():
                     if getattr(st, "type", "") == "remote-inbound-rtp" and getattr(st, "kind", "video") == "video":
                         fl = float(st.fractionLost)
+                        if fl > 1.0:
+                            fl /= 256.0        # aiortc 는 0~255 정수로 줌
                 if fl is None:
                     continue
                 ch = gpu_encoder.adapt_to_loss(fl)
@@ -768,6 +778,8 @@ if __name__ == "__main__":
         show_updated_notice()
         if gpu_encoder and ENCODER != "software":
             gpu_encoder.install(BITRATE_KBPS)
+            pacer.limit_keyframe_requests()
+            pacer.enable_fine_timer()
         else:
             print("[인코더] CPU 인코딩(software)")
         check_update()
