@@ -112,8 +112,11 @@ class WebRtcClientActivity : AppCompatActivity() {
                 mainHandler.postDelayed({ sendQuality(); sendCropSync() }, 500)
             }
             override fun onFrameResolutionChanged(w: Int, h: Int, rotation: Int) {
-                runOnUiThread { fitRenderer(if (rotation % 180 == 0) w else h,
-                                             if (rotation % 180 == 0) h else w) }
+                runOnUiThread {
+                    fitRenderer(if (rotation % 180 == 0) w else h,
+                                if (rotation % 180 == 0) h else w)
+                    if (pendingZoomReset) { pendingZoomReset = false; resetZoom() }   // 새 영역 영상이 도착함 → 확대 해제
+                }
             }
         })
         b.renderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
@@ -556,6 +559,57 @@ class WebRtcClientActivity : AppCompatActivity() {
     private var lastRawY = 0f
     private lateinit var scaleDetector: android.view.ScaleGestureDetector
 
+    // ---- 스마트 줌: 확대해서 보고 있는 부분만 PC 가 원본 해상도로 잘라 보낸다(글자가 선명) ----
+    private var pendingZoomReset = false
+    private var gestureScale = 1f
+    private var gesturePanX = 0f
+    private var gesturePanY = 0f
+
+    private fun isFullCrop() = curCrop[2] >= 0.999f && curCrop[3] >= 0.999f
+
+    /** 두 손가락 제스처가 끝났을 때: 확대했으면 보이는 부분을 PC 에 요청, 모으면 전체로, 끌었으면 영역 이동. */
+    private fun onZoomGestureEnd() {
+        if (remoteTrack == null) return
+        val rw = b.renderer.width.toFloat(); val rh = b.renderer.height.toFloat()
+        if (rw <= 0f || rh <= 0f) return
+        when {
+            zoom >= 1.4f -> {
+                val container = b.rendererContainer
+                val cw = container.width.toFloat(); val ch = container.height.toFloat()
+                val left = b.renderer.left.toFloat(); val top = b.renderer.top.toFloat()
+                fun nx(sx: Float) = ((rw / 2f + (sx - left - zTransX - rw / 2f) / zoom) / rw).coerceIn(0f, 1f)
+                fun ny(sy: Float) = ((rh / 2f + (sy - top - zTransY - rh / 2f) / zoom) / rh).coerceIn(0f, 1f)
+                val x0 = nx(0f); val x1 = nx(cw); val y0 = ny(0f); val y1 = ny(ch)
+                val w = x1 - x0; val h = y1 - y0
+                if (w < 0.06f || h < 0.06f) return
+                val wasFull = isFullCrop()
+                curCrop[0] = (curCrop[0] + x0 * curCrop[2]).coerceIn(0f, 1f)
+                curCrop[1] = (curCrop[1] + y0 * curCrop[3]).coerceIn(0f, 1f)
+                curCrop[2] = (w * curCrop[2]).coerceIn(0.02f, 1f)
+                curCrop[3] = (h * curCrop[3]).coerceIn(0.02f, 1f)
+                saveCrop()
+                sendInput(InputCodec.crop(curCrop[0], curCrop[1], curCrop[2], curCrop[3]))
+                // 새 영역 영상이 도착하면(해상도 변경 콜백) 확대를 풀고, 안 오면 1.2초 뒤 풀어서 화면이 어긋나지 않게 한다.
+                pendingZoomReset = true
+                mainHandler.postDelayed({ if (pendingZoomReset) { pendingZoomReset = false; resetZoom() } }, 1200)
+                if (wasFull) toast("보이는 부분만 선명하게 전송 · 두 손가락을 모으면 전체 화면")
+            }
+            zoom <= 1.01f && !isFullCrop() && gestureScale < 0.8f -> {      // 오므리기 = 전체 화면으로
+                curCrop[0] = 0f; curCrop[1] = 0f; curCrop[2] = 1f; curCrop[3] = 1f
+                saveCrop()
+                sendInput(InputCodec.crop(0f, 0f, 1f, 1f))
+                toast("전체 화면")
+            }
+            zoom <= 1.01f && !isFullCrop() && gestureScale in 0.9f..1.1f &&
+                (abs(gesturePanX) > 24f || abs(gesturePanY) > 24f) -> {      // 두 손가락 끌기 = 영역 이동
+                curCrop[0] = (curCrop[0] - gesturePanX / rw * curCrop[2]).coerceIn(0f, 1f - curCrop[2])
+                curCrop[1] = (curCrop[1] - gesturePanY / rh * curCrop[3]).coerceIn(0f, 1f - curCrop[3])
+                saveCrop()
+                sendInput(InputCodec.crop(curCrop[0], curCrop[1], curCrop[2], curCrop[3]))
+            }
+        }
+    }
+
     private fun applyZoom() {
         b.renderer.scaleX = zoom; b.renderer.scaleY = zoom
         b.renderer.translationX = zTransX; b.renderer.translationY = zTransY
@@ -587,6 +641,7 @@ class WebRtcClientActivity : AppCompatActivity() {
         scaleDetector = android.view.ScaleGestureDetector(this,
             object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
                 override fun onScale(d: android.view.ScaleGestureDetector): Boolean {
+                    gestureScale *= d.scaleFactor
                     zoom = (zoom * d.scaleFactor).coerceIn(1f, 5f)
                     if (zoom <= 1.01f) { zoom = 1f; zTransX = 0f; zTransY = 0f }
                     clampPan(); applyZoom()
@@ -603,6 +658,7 @@ class WebRtcClientActivity : AppCompatActivity() {
                     lastRawX = e.rawX; lastRawY = e.rawY
                 }
                 MotionEvent.ACTION_POINTER_DOWN -> {
+                    if (!multiTouch) { gestureScale = 1f; gesturePanX = 0f; gesturePanY = 0f }
                     multiTouch = true                 // 두 손가락 = 줌/이동(조종 안 함)
                     lastRawX = e.rawX; lastRawY = e.rawY
                 }
@@ -611,6 +667,8 @@ class WebRtcClientActivity : AppCompatActivity() {
                         if (zoom > 1f && !scaleDetector.isInProgress) {
                             zTransX += e.rawX - lastRawX; zTransY += e.rawY - lastRawY
                             clampPan(); applyZoom()
+                        } else if (!scaleDetector.isInProgress) {
+                            gesturePanX += e.rawX - lastRawX; gesturePanY += e.rawY - lastRawY
                         }
                         lastRawX = e.rawX; lastRawY = e.rawY
                     }
@@ -628,6 +686,7 @@ class WebRtcClientActivity : AppCompatActivity() {
                         }
                     } else {
                         saveZoom()   // 줌/이동 제스처가 끝나면 비율 저장(앱 재시작해도 유지)
+                        onZoomGestureEnd()
                     }
                     multiTouch = false
                 }

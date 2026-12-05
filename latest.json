@@ -1,6 +1,6 @@
 {
-  "versionCode": 57,
-  "versionName": "2.46",
+  "versionCode": 58,
+  "versionName": "2.47",
   "apkUrl": "https://github.com/akskekekdk/remote_control_phone/raw/main/dist/app-release.apk",
-  "notes": "접속할 때 화질·영역 설정이 PC에 전달되지 않아 PC 기본 화질로 고정되던 문제를 수정했습니다. (데이터채널이 열리는 순간 전송) 이제 폰에서 고른 화질(고속/초고속 등)이 접속 직후부터 적용됩니다."
+  "notes": "스마트 줌: 두 손가락으로 확대하면 보이는 부분만 PC가 원본 해상도로 잘라 보내 글자가 선명해집니다. 두 손가락을 모으면 전체 화면, 확대 없이 두 손가락으로 끌면 영역 이동."
 }
