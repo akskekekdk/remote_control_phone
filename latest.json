@@ -1,6 +1,6 @@
 {
-  "versionCode": 58,
-  "versionName": "2.47",
+  "versionCode": 59,
+  "versionName": "2.48",
   "apkUrl": "https://github.com/akskekekdk/remote_control_phone/raw/main/dist/app-release.apk",
-  "notes": "스마트 줌: 두 손가락으로 확대하면 보이는 부분만 PC가 원본 해상도로 잘라 보내 글자가 선명해집니다. 두 손가락을 모으면 전체 화면, 확대 없이 두 손가락으로 끌면 영역 이동."
+  "notes": "확대할 때 화면이 떨리던 문제를 수정했습니다(터치 좌표 되먹임 제거, 두 손가락 가운데 기준 이동). 두 손가락을 모으면 전체 화면이 아니라 확대만 풀립니다. 확대 후 손을 떼면 보이는 부분만 선명하게 전송(스마트 줌)."
 }
