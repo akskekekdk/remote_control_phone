@@ -150,7 +150,7 @@ if "--selftest" in sys.argv:
 
 
 # 호스트 버전. pc_version.json 의 version 이 더 크면 자동 업데이트를 제안한다.
-HOST_VERSION = 17
+HOST_VERSION = 18
 VERSION_URL = "https://raw.githubusercontent.com/akskekekdk/remote_control_phone/main/pc_host/pc_version.json"
 
 # ---------------- 설정 읽기 ----------------
@@ -590,6 +590,8 @@ class Session:
         @this_pc.on("connectionstatechange")
         async def on_state():
             print(f"[PC] 연결상태: {this_pc.connectionState}")
+            if this_pc.connectionState == "connected" and gpu_encoder and ENCODER != "software":
+                asyncio.ensure_future(self._loss_loop(this_pc))
             # 끊긴 연결은 즉시 정리 (남은 SCTP 태스크 경고 방지). 이미 새 pc로 교체됐으면 건드리지 않음.
             if this_pc.connectionState in ("failed", "closed") and self.pc is this_pc:
                 await self.close_pc()
@@ -598,6 +600,23 @@ class Session:
         await self.pc.setLocalDescription(offer)
         await ws.send(json.dumps({"type": "offer", "sdp": self.pc.localDescription.sdp}))
         print("[신호] offer 전송 — 폰의 응답 대기")
+
+    async def _loss_loop(self, pc):
+        """2초마다 폰이 보고한 영상 손실률을 읽어 전송량을 맞춘다."""
+        while self.pc is pc and pc.connectionState == "connected":
+            await asyncio.sleep(2)
+            try:
+                fl = None
+                for st in (await pc.getStats()).values():
+                    if getattr(st, "type", "") == "remote-inbound-rtp" and getattr(st, "kind", "video") == "video":
+                        fl = float(st.fractionLost)
+                if fl is None:
+                    continue
+                ch = gpu_encoder.adapt_to_loss(fl)
+                if ch:
+                    print(f"[전송] 손실 {fl * 100:.0f}% → 목표 {ch[0]}kbps → {ch[1]}kbps")
+            except Exception:
+                pass
 
     async def on_answer(self, sdp):
         if not self.pc:
