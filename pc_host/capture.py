@@ -46,7 +46,7 @@ class Capturer:
             if cam is None:
                 raise RuntimeError("dxcam.create 실패")
             frame = None
-            for _ in range(60):           # 화면이 안 바뀌거나 해상도 전환 직후면 None 이 올 수 있어 잠시 재시도(최대 3초)
+            for _ in range(40):           # 화면이 안 바뀌거나 해상도 전환 직후면 None 이 올 수 있어 잠시 재시도(최대 2초)
                 frame = cam.grab()
                 if frame is not None:
                     break
@@ -115,6 +115,23 @@ class Capturer:
             except Exception as e:  # noqa
                 self._dx_fail(e)
         return self._grab_mss()
+
+    def abandon(self):
+        """캡처 쓰레드가 dxcam 안에서 멈춰 돌아오지 않을 때: 그 쓰레드는 버리고 새 쓰레드로 mss 캡처를 이어간다.
+        (해상도 전환 중 dxcam 복구가 오래 걸리면 영상이 한 장도 못 나가 폰이 포기하는 문제 대비)"""
+        old = self.exec
+        self.exec = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="capture")
+        try:
+            old.shutdown(wait=False)
+        except Exception:
+            pass
+        self._cam = None          # 멈춘 쓰레드가 쥔 dxcam 은 건드리지 않고 버림(나중에 새로 만듦)
+        self._last = None
+        self.backend = "mss"
+        self._fail_n += 1
+        self._retry_at = time.monotonic() + RETRY_MIN
+        self._none_since = None
+        return self.exec
 
     def _stalled_check(self):
         """dxcam 이 계속 '변화 없음'만 돌려줄 때: 진짜 정지 화면인지, dxcam 이 멈춘 건지 mss 로 한 번 확인한다.

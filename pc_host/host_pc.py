@@ -150,7 +150,7 @@ if "--selftest" in sys.argv:
 
 
 # 호스트 버전. pc_version.json 의 version 이 더 크면 자동 업데이트를 제안한다.
-HOST_VERSION = 16
+HOST_VERSION = 17
 VERSION_URL = "https://raw.githubusercontent.com/akskekekdk/remote_control_phone/main/pc_host/pc_version.json"
 
 # ---------------- 설정 읽기 ----------------
@@ -217,6 +217,7 @@ BITRATE_KBPS = CFG.getint("video", "bitrate_kbps", fallback=9000)
 DIM_TIERS = [CFG.getint("video", k, fallback=v) for k, v in
              (("dim_saver", 1366), ("dim_standard", 1920), ("dim_fast", 2560), ("dim_ultra", 3840))]
 CAPTURE = CFG.get("video", "capture", fallback="auto").strip().lower()
+CAP_TIMEOUT = 3.0   # 초: 캡처 한 장이 이보다 오래 걸리면 멈춘 것으로 보고 쓰레드를 바꿈
 CAPTURER = Capturer(CAPTURE)   # 캡처 전용 쓰레드 1개를 모든 접속이 공유
 CONVERTER = Converter(CFG.getint("video", "convert_threads", fallback=0))   # 0 = 자동(코어 수, 최대 4)
 CONV_EXEC = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="convert-main")
@@ -277,7 +278,6 @@ class ScreenTrack(VideoStreamTrack):
         self.crop = None  # (x,y,w,h) 0~1, None=전체
         self._start = time.monotonic()
         self._next = time.monotonic()
-        self._exec = CAPTURER.exec     # 캡처 전용 쓰레드(공유)
         self._task = None              # 미리 캡처해 두는 다음 프레임
         self._raw_task = None          # 미리 캡처해 두는 다음 화면(1단계)
         self._avg_cap = 0.02           # 최근 캡처 평균 소요(초)
@@ -346,7 +346,14 @@ class ScreenTrack(VideoStreamTrack):
         if delay > 0:
             await asyncio.sleep(delay)
         loop = asyncio.get_running_loop()
-        img, tc = await loop.run_in_executor(self._exec, self._capture)
+        fut = loop.run_in_executor(CAPTURER.exec, self._capture)
+        try:
+            img, tc = await asyncio.wait_for(asyncio.shield(fut), CAP_TIMEOUT)
+        except asyncio.TimeoutError:
+            fut.add_done_callback(lambda f: f.cancelled() or f.exception())   # 버린 작업의 오류는 무시
+            print(f"[캡처] {CAP_TIMEOUT:.0f}초 넘게 응답 없음(해상도 전환 중?) → mss 로 이어서 진행")
+            ex = CAPTURER.abandon()
+            img, tc = await loop.run_in_executor(ex, self._capture)
         self._avg_cap = self._avg_cap * 0.8 + tc * 0.2
         self._st_cap += tc
         return img
