@@ -32,6 +32,7 @@ class Capturer:
         self._retry_at = 0.0
         self._warned = False
         self._fail_n = 0
+        self._last_err = None
         self._none_since = None
         self._reset_ok_at = 0.0
 
@@ -39,11 +40,13 @@ class Capturer:
     def _dx_init(self, mon):
         try:
             import dxcam
+            if self._fail_n:
+                self._reset_dxcam_factory(dxcam)
             cam = dxcam.create(output_color="BGRA")
             if cam is None:
                 raise RuntimeError("dxcam.create 실패")
             frame = None
-            for _ in range(20):           # 화면이 안 바뀌면 None 이 올 수 있어 잠시 재시도
+            for _ in range(60):           # 화면이 안 바뀌거나 해상도 전환 직후면 None 이 올 수 있어 잠시 재시도(최대 3초)
                 frame = cam.grab()
                 if frame is not None:
                     break
@@ -60,6 +63,21 @@ class Capturer:
         except Exception as e:  # noqa
             self._dx_fail(e)
 
+    @staticmethod
+    def _reset_dxcam_factory(dxcam):
+        """dxcam 은 처음 한 번 조사한 모니터 목록을 계속 쓴다. 해상도/모니터 구성이 바뀐 뒤엔 새로 조사하게 만든다."""
+        try:
+            old = getattr(dxcam, "__factory", None)
+            if old is not None:
+                try:
+                    old.clean_up()
+                except Exception:
+                    pass
+                type(old)._instances.pop(type(old), None)
+                setattr(dxcam, "__factory", type(old)())
+        except Exception:
+            pass
+
     def _dx_fail(self, err):
         if self._cam is not None:
             try:
@@ -71,9 +89,12 @@ class Capturer:
         self.backend = "mss"
         self._fail_n += 1
         self._retry_at = time.monotonic() + min(RETRY_SEC, RETRY_MIN * 2 ** (self._fail_n - 1))
-        if not self._warned:             # 같은 안내가 반복되지 않게 첫 번째만 출력
+        if not self._warned:
             self._warned = True
             print(f"[캡처] DXGI 사용 불가 → mss(CPU) 로 진행 ({err})")
+        elif err != self._last_err:      # 사유가 바뀔 때만 추가 안내(재시도 간격이 늘어나 도배되진 않음)
+            print(f"[캡처] DXGI 재시도 실패 ({err})")
+        self._last_err = err
 
     # ---- 공통 ----
     def grab(self, mon):
@@ -117,9 +138,8 @@ class Capturer:
             return last
         print("[캡처] 화면이 바뀌었는데 DXGI 가 멈춤 → DXGI 다시 시작")
         self._reset_ok_at = now + RESET_GAP
-        warned, self._warned = self._warned, True     # '사용 불가' 안내는 내지 않음
+        self._warned, self._last_err = True, "멈춤 감지"   # '사용 불가' 안내는 내지 않음
         self._dx_fail("멈춤 감지")
-        self._warned = warned
         self._retry_at = 0.0
         return chk
 
