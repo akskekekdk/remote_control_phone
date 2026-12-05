@@ -34,6 +34,7 @@ class Capturer:
         self._fail_n = 0
         self._last_err = None
         self._none_since = None
+        self._busy_since = None
         self._reset_ok_at = 0.0
 
     # ---- dxcam ----
@@ -97,8 +98,20 @@ class Capturer:
         self._last_err = err
 
     # ---- 공통 ----
+    def stuck(self, sec=3.0):
+        """캡처 쓰레드가 한 장을 sec 초 넘게 못 끝내고 있는가."""
+        t = self._busy_since
+        return t is not None and time.monotonic() - t > sec
+
     def grab(self, mon):
         """BGRA ndarray(H,W,4) 한 장. 캡처 쓰레드에서 호출."""
+        self._busy_since = time.monotonic()
+        try:
+            return self._grab(mon)
+        finally:
+            self._busy_since = None
+
+    def _grab(self, mon):
         if (self.prefer != "mss" and self._cam is None
                 and time.monotonic() >= self._retry_at):
             self._dx_init(mon)

@@ -152,7 +152,7 @@ if "--selftest" in sys.argv:
 
 
 # 호스트 버전. pc_version.json 의 version 이 더 크면 자동 업데이트를 제안한다.
-HOST_VERSION = 19
+HOST_VERSION = 20
 VERSION_URL = "https://raw.githubusercontent.com/akskekekdk/remote_control_phone/main/pc_host/pc_version.json"
 
 # ---------------- 설정 읽기 ----------------
@@ -524,28 +524,36 @@ class Session:
         self.pending_candidates = []
         self.input_exec = concurrent.futures.ThreadPoolExecutor(max_workers=1)
 
-    async def close_pc(self):
+    async def close_pc(self, background=False):
         # 닫을 대상을 먼저 '따로' 빼고 self 를 비운다(중간에 await 없음).
         # 닫는 동안 다른 호출(끊김 핸들러 등)이 끼어들어도, 그 사이 새로 만든 연결을 지우지 않는다.
         pc, self.pc = self.pc, None
         channel, self.channel = self.channel, None
         track, self.track = self.track, None
         self.pending_candidates = []
+        if track is not None:
+            try:
+                track.stop()  # 미리 캡처 중인 작업부터 취소 (캡처 쓰레드는 공유라 닫지 않음)
+            except Exception:
+                pass
         if channel is not None:
             try:
                 channel.close()
             except Exception:
                 pass
+
+        async def _close():
+            # 폰 앱이 갑자기 꺼진(업데이트 등) 연결은 닫는 데 오래 걸리거나 멈출 수 있어 시간을 제한한다.
+            try:
+                await asyncio.wait_for(pc.close(), 5)
+            except Exception:
+                pass
+
         if pc is not None:
-            try:
-                await pc.close()
-            except Exception:
-                pass
-        if track is not None:
-            try:
-                track.stop()  # 미리 캡처 중인 작업 취소 (캡처 쓰레드는 공유라 닫지 않음)
-            except Exception:
-                pass
+            if background:
+                asyncio.ensure_future(_close())   # 기다리지 않고 새 접속을 바로 진행
+            else:
+                await _close()
 
     async def refresh_ice(self, loop):
         """Cloudflare TURN 인증은 24시간짜리라, 오래 켜 두면 만료된다. 6시간 지나면 새로 받는다."""
@@ -564,7 +572,10 @@ class Session:
             self.ice_time = time.monotonic() - 5.5 * 3600  # 30분 뒤 다시 시도
 
     async def start(self, ws, loop):
-        await self.close_pc()
+        await self.close_pc(background=True)
+        if CAPTURER.stuck():                      # 이전 접속에서 캡처가 멈춰 있었다면 새 쓰레드로 갈아탐
+            print("[캡처] 이전 캡처가 멈춰 있어 새로 시작합니다")
+            CAPTURER.abandon()
         await self.refresh_ice(loop)
         self.pc = RTCPeerConnection(RTCConfiguration(iceServers=self.ice_servers))
         self.track = ScreenTrack(MAX_DIM, FPS)
