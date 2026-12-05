@@ -17,6 +17,7 @@ import numpy as np
 RETRY_SEC = 120
 STALL_SEC = 3.0      # dxcam 이 이 시간 동안 '변화 없음'만 돌려주면 정말 정지인지 확인
 RESET_GAP = 30.0     # 재초기화 사이 최소 간격
+RETRY_MIN = 3.0      # dxcam 재시도 간격: 처음엔 빨리(해상도 전환 직후 등), 계속 실패하면 RETRY_SEC 까지 늘림
 
 
 class Capturer:
@@ -30,6 +31,7 @@ class Capturer:
         self._last = None
         self._retry_at = 0.0
         self._warned = False
+        self._fail_n = 0
         self._none_since = None
         self._reset_ok_at = 0.0
 
@@ -40,10 +42,6 @@ class Capturer:
             cam = dxcam.create(output_color="BGRA")
             if cam is None:
                 raise RuntimeError("dxcam.create 실패")
-            w, h = getattr(cam, "width", None), getattr(cam, "height", None)
-            if w and h and (w != mon["width"] or h != mon["height"]):
-                raise RuntimeError(
-                    f"주 모니터와 해상도가 달라 사용 안 함 ({w}x{h} vs {mon['width']}x{mon['height']})")
             frame = None
             for _ in range(20):           # 화면이 안 바뀌면 None 이 올 수 있어 잠시 재시도
                 frame = cam.grab()
@@ -52,8 +50,12 @@ class Capturer:
                 time.sleep(0.05)
             if frame is None or frame.ndim != 3 or frame.shape[2] != 4:
                 raise RuntimeError("첫 프레임을 받지 못함")
+            if (frame.shape[1], frame.shape[0]) != (mon["width"], mon["height"]):
+                raise RuntimeError(
+                    f"주 모니터와 해상도가 달라 사용 안 함 ({frame.shape[1]}x{frame.shape[0]} vs {mon['width']}x{mon['height']})")
             self._cam, self._last = cam, frame
             self.backend = "dxgi"
+            self._fail_n = 0
             print("[캡처] DXGI(GPU) 캡처 사용")
         except Exception as e:  # noqa
             self._dx_fail(e)
@@ -67,7 +69,8 @@ class Capturer:
         self._cam = None
         self._last = None
         self.backend = "mss"
-        self._retry_at = time.monotonic() + RETRY_SEC
+        self._fail_n += 1
+        self._retry_at = time.monotonic() + min(RETRY_SEC, RETRY_MIN * 2 ** (self._fail_n - 1))
         if not self._warned:             # 같은 안내가 반복되지 않게 첫 번째만 출력
             self._warned = True
             print(f"[캡처] DXGI 사용 불가 → mss(CPU) 로 진행 ({err})")
