@@ -1,6 +1,6 @@
 {
-  "versionCode": 59,
-  "versionName": "2.48",
+  "versionCode": 60,
+  "versionName": "2.49",
   "apkUrl": "https://github.com/akskekekdk/remote_control_phone/raw/main/dist/app-release.apk",
-  "notes": "확대할 때 화면이 떨리던 문제를 수정했습니다(터치 좌표 되먹임 제거, 두 손가락 가운데 기준 이동). 두 손가락을 모으면 전체 화면이 아니라 확대만 풀립니다. 확대 후 손을 떼면 보이는 부분만 선명하게 전송(스마트 줌)."
+  "notes": "즐겨찾기 영역: 자주 보는 영역을 이름 붙여 여러 개 저장하고(영역 → ★저장), 영역 버튼을 길게 누르거나 ★목록에서 바로 불러옵니다(길게 누르면 삭제). 확대 떨림 완화: 확대/이동을 프레임마다 부드럽게 따라가고 정수 픽셀로 맞춥니다."
 }

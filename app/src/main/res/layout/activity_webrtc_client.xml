@@ -97,8 +97,16 @@
             android:text="적용" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="15sp"
             android:background="@drawable/navbtn_bg" android:paddingHorizontal="22dp" android:paddingVertical="12dp"
             android:layout_marginHorizontal="5dp" android:clickable="true" android:focusable="true" />
+        <TextView android:id="@+id/btnRegionFavSave" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="★저장" android:textColor="#FFD54F" android:textSize="15sp"
+            android:background="@drawable/navbtn_bg" android:paddingHorizontal="14dp" android:paddingVertical="12dp"
+            android:layout_marginHorizontal="4dp" android:clickable="true" android:focusable="true" />
+        <TextView android:id="@+id/btnRegionFavList" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="★목록" android:textColor="#FFD54F" android:textSize="15sp"
+            android:background="@drawable/navbtn_bg" android:paddingHorizontal="14dp" android:paddingVertical="12dp"
+            android:layout_marginHorizontal="4dp" android:clickable="true" android:focusable="true" />
         <TextView android:id="@+id/btnRegionFull" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:text="전체보기" android:textColor="#FFFFFF" android:textSize="15sp"
+            android:text="전체" android:textColor="#FFFFFF" android:textSize="15sp"
             android:background="@drawable/navbtn_bg" android:paddingHorizontal="18dp" android:paddingVertical="12dp"
             android:layout_marginHorizontal="5dp" android:clickable="true" android:focusable="true" />
         <TextView android:id="@+id/btnRegionCancel" android:layout_width="wrap_content" android:layout_height="wrap_content"

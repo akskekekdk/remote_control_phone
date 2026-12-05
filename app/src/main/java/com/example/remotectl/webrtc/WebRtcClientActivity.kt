@@ -559,6 +559,32 @@ class WebRtcClientActivity : AppCompatActivity() {
     private var zoom = 1f
     private var zTransX = 0f
     private var zTransY = 0f
+    // 손가락이 만든 '목표' 값. 화면에 보이는 값(zoom/zTrans)은 프레임마다 목표로 부드럽게 따라간다(떨림 완화).
+    private var zoomT = 1f
+    private var zTransXT = 0f
+    private var zTransYT = 0f
+    private var zoomAnimating = false
+    private val zoomFrame = object : android.view.Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            val dz = zoomT - zoom; val dx = zTransXT - zTransX; val dy = zTransYT - zTransY
+            if (abs(dz) < 0.002f && abs(dx) < 0.5f && abs(dy) < 0.5f) {
+                zoom = zoomT; zTransX = zTransXT; zTransY = zTransYT
+                clampPan(); applyZoom(); zoomAnimating = false
+                return
+            }
+            zoom += dz * 0.5f; zTransX += dx * 0.5f; zTransY += dy * 0.5f
+            clampPan(); applyZoom()
+            android.view.Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+    private fun kickZoom() {
+        if (!zoomAnimating) { zoomAnimating = true; android.view.Choreographer.getInstance().postFrameCallback(zoomFrame) }
+    }
+    private fun clampTarget() {
+        val w = b.renderer.width.toFloat(); val h = b.renderer.height.toFloat()
+        val maxX = w * (zoomT - 1f) / 2f; val maxY = h * (zoomT - 1f) / 2f
+        zTransXT = zTransXT.coerceIn(-maxX, maxX); zTransYT = zTransYT.coerceIn(-maxY, maxY)
+    }
     private var multiTouch = false
     private var lastRawX = 0f
     private var lastRawY = 0f
@@ -578,13 +604,13 @@ class WebRtcClientActivity : AppCompatActivity() {
     private fun onZoomGestureEnd() {
         if (remoteTrack == null) return
         mainHandler.removeCallbacks(commitRunnable)
-        if (zoom >= 1.4f) {
+        if (zoomT >= 1.4f) {
             if (!pendingZoomReset) mainHandler.postDelayed(commitRunnable, 500)   // 계속 만지는 중이면(새 제스처) 취소됨
             return
         }
         val rw = b.renderer.width.toFloat(); val rh = b.renderer.height.toFloat()
         if (rw <= 0f || rh <= 0f) return
-        if (zoom <= 1.01f && !isFullCrop() && gestureScale in 0.9f..1.1f &&
+        if (zoomT <= 1.01f && !isFullCrop() && gestureScale in 0.9f..1.1f &&
             (abs(gesturePanX) > 60f || abs(gesturePanY) > 60f)) {      // 두 손가락 끌기 = 영역 이동
             curCrop[0] = (curCrop[0] - gesturePanX / rw * curCrop[2]).coerceIn(0f, 1f - curCrop[2])
             curCrop[1] = (curCrop[1] - gesturePanY / rh * curCrop[3]).coerceIn(0f, 1f - curCrop[3])
@@ -595,7 +621,8 @@ class WebRtcClientActivity : AppCompatActivity() {
 
     /** 지금 화면에 보이는 부분을 계산해 PC 에 그 영역만 원본 해상도로 보내 달라고 요청. */
     private fun commitZoomToCrop() {
-        if (remoteTrack == null || zoom < 1.4f || multiTouch) return
+        if (remoteTrack == null || zoomT < 1.4f || multiTouch) return
+        zoom = zoomT; zTransX = zTransXT; zTransY = zTransYT; applyZoom()   // 애니메이션 중이면 목표값으로 확정
         val rw = b.renderer.width.toFloat(); val rh = b.renderer.height.toFloat()
         if (rw <= 0f || rh <= 0f) return
         val container = b.rendererContainer
@@ -620,7 +647,8 @@ class WebRtcClientActivity : AppCompatActivity() {
 
     private fun applyZoom() {
         b.renderer.scaleX = zoom; b.renderer.scaleY = zoom
-        b.renderer.translationX = zTransX; b.renderer.translationY = zTransY
+        // 정수 픽셀로 맞춰 미세 떨림(서브픽셀 이동)을 막는다
+        b.renderer.translationX = Math.round(zTransX).toFloat(); b.renderer.translationY = Math.round(zTransY).toFloat()
     }
 
     private fun clampPan() {
@@ -629,16 +657,16 @@ class WebRtcClientActivity : AppCompatActivity() {
         zTransX = zTransX.coerceIn(-maxX, maxX); zTransY = zTransY.coerceIn(-maxY, maxY)
     }
 
-    private fun resetZoom() { zoom = 1f; zTransX = 0f; zTransY = 0f; applyZoom(); saveZoom() }
+    private fun resetZoom() { zoom = 1f; zTransX = 0f; zTransY = 0f; zoomT = 1f; zTransXT = 0f; zTransYT = 0f; applyZoom(); saveZoom() }
 
-    private fun saveZoom() { prefs.put(Prefs.ZOOM, "$zoom,$zTransX,$zTransY") }
+    private fun saveZoom() { prefs.put(Prefs.ZOOM, "$zoomT,$zTransXT,$zTransYT") }
 
     private fun loadZoom() {
         val p = prefs.get(Prefs.ZOOM).split(",")
         if (p.size == 3) {
             val z = p[0].toFloatOrNull(); val tx = p[1].toFloatOrNull(); val ty = p[2].toFloatOrNull()
             if (z != null && tx != null && ty != null) {
-                zoom = z.coerceIn(1f, 5f); zTransX = tx; zTransY = ty
+                zoom = z.coerceIn(1f, 5f); zTransX = tx; zTransY = ty; zoomT = zoom; zTransXT = tx; zTransYT = ty
                 applyZoom()   // 크기는 아직 없을 수 있어 pan 클램프는 다음 프레임(fitRenderer)에서
             }
         }
@@ -663,9 +691,9 @@ class WebRtcClientActivity : AppCompatActivity() {
                 override fun onScale(d: android.view.ScaleGestureDetector): Boolean {
                     gestureScale *= d.scaleFactor
                     mainHandler.removeCallbacks(commitRunnable)
-                    zoom = (zoom * d.scaleFactor).coerceIn(1f, 5f)
-                    if (zoom <= 1.01f) { zoom = 1f; zTransX = 0f; zTransY = 0f }
-                    clampPan(); applyZoom()
+                    zoomT = (zoomT * d.scaleFactor).coerceIn(1f, 5f)
+                    if (zoomT <= 1.01f) { zoomT = 1f; zTransXT = 0f; zTransYT = 0f }
+                    clampTarget(); kickZoom()
                     return true
                 }
             })
@@ -692,9 +720,9 @@ class WebRtcClientActivity : AppCompatActivity() {
                 MotionEvent.ACTION_MOVE -> {
                     if (e.pointerCount >= 2) {
                         val cx = centroidX(e); val cy = centroidY(e)   // 두 손가락의 가운데 점 기준으로 이동
-                        if (zoom > 1f) {
-                            zTransX += cx - lastRawX; zTransY += cy - lastRawY
-                            clampPan(); applyZoom()
+                        if (zoomT > 1f) {
+                            zTransXT += cx - lastRawX; zTransYT += cy - lastRawY
+                            clampTarget(); kickZoom()
                         } else if (!scaleDetector.isInProgress) {
                             gesturePanX += cx - lastRawX; gesturePanY += cy - lastRawY
                         }
@@ -783,6 +811,13 @@ class WebRtcClientActivity : AppCompatActivity() {
             toast("보고 싶은 영역을 드래그한 뒤 '적용'")
         }
         b.btnRegionCancel.setOnClickListener { exitRegion() }
+        b.btnRegionFavSave.setOnClickListener {
+            // 드래그로 고른 영역이 있으면 먼저 적용한 뒤 저장
+            if (b.selectionOverlay.getSelection() != null) b.btnRegionApply.performClick()
+            addFavorite()
+        }
+        b.btnRegionFavList.setOnClickListener { showFavorites() }
+        b.btnRegion.setOnLongClickListener { showFavorites(); true }   // 영역 버튼을 길게 누르면 바로 즐겨찾기 목록
         b.btnRegionFull.setOnClickListener {
             curCrop[0] = 0f; curCrop[1] = 0f; curCrop[2] = 1f; curCrop[3] = 1f
             saveCrop()
@@ -813,6 +848,79 @@ class WebRtcClientActivity : AppCompatActivity() {
             sendInput(InputCodec.crop(ax, ay, aw, ah))
             resetZoom()
             exitRegion(); toast("선택한 영역만 표시")
+        }
+    }
+
+    // ---- 즐겨찾기 영역: 이름을 붙여 여러 개 저장해 두고 한 번에 불러온다 ----
+    private fun loadFavs(): MutableList<Pair<String, FloatArray>> {
+        val out = mutableListOf<Pair<String, FloatArray>>()
+        for (line in prefs.get(Prefs.FAV_REGIONS).split("\n")) {
+            val t = line.split("\t")
+            if (t.size != 2) continue
+            val v = t[1].split(",").mapNotNull { it.toFloatOrNull() }
+            if (v.size == 4) out.add(t[0] to floatArrayOf(v[0], v[1], v[2], v[3]))
+        }
+        return out
+    }
+
+    private fun saveFavs(list: List<Pair<String, FloatArray>>) {
+        prefs.put(Prefs.FAV_REGIONS, list.joinToString("\n") { (n, v) -> "${n.replace("\t", " ").replace("\n", " ")}\t${v.joinToString(",")}" })
+    }
+
+    private fun applyCrop(v: FloatArray) {
+        curCrop[0] = v[0].coerceIn(0f, 1f); curCrop[1] = v[1].coerceIn(0f, 1f)
+        curCrop[2] = v[2].coerceIn(0.02f, 1f); curCrop[3] = v[3].coerceIn(0.02f, 1f)
+        saveCrop()
+        sendInput(InputCodec.crop(curCrop[0], curCrop[1], curCrop[2], curCrop[3]))
+        resetZoom()
+    }
+
+    /** 지금 보고 있는 영역을 즐겨찾기로 저장(이름 입력). */
+    private fun addFavorite() {
+        if (isFullCrop()) { toast("먼저 영역을 선택(또는 확대)해서 보고 싶은 부분만 표시한 뒤 저장하세요"); return }
+        val list = loadFavs()
+        val input = android.widget.EditText(this).apply {
+            setText("영역 ${list.size + 1}"); setSelectAllOnFocus(true); setSingleLine()
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("즐겨찾기 이름")
+            .setView(input)
+            .setPositiveButton("저장") { _, _ ->
+                val name = input.text.toString().trim().ifEmpty { "영역 ${list.size + 1}" }
+                list.add(name to curCrop.copyOf())
+                saveFavs(list)
+                toast("★ '$name' 저장됨")
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    /** 즐겨찾기 목록: 누르면 그 영역으로 이동, 길게 누르면 삭제. */
+    private fun showFavorites() {
+        if (remoteTrack == null) { toast("먼저 연결한 뒤 사용하세요"); return }
+        val list = loadFavs()
+        val names = (listOf("전체 화면") + list.map { "★ " + it.first }).toTypedArray()
+        val dlg = android.app.AlertDialog.Builder(this)
+            .setTitle("즐겨찾기 영역 (길게 누르면 삭제)")
+            .setItems(names) { _, which ->
+                if (which == 0) applyCrop(floatArrayOf(0f, 0f, 1f, 1f))
+                else applyCrop(list[which - 1].second)
+                exitRegion()
+            }
+            .setNegativeButton("닫기", null)
+            .create()
+        dlg.show()
+        dlg.listView.setOnItemLongClickListener { _, _, pos, _ ->
+            if (pos == 0) return@setOnItemLongClickListener true
+            val fav = list[pos - 1]
+            android.app.AlertDialog.Builder(this)
+                .setMessage("'${fav.first}' 삭제할까요?")
+                .setPositiveButton("삭제") { _, _ ->
+                    list.removeAt(pos - 1); saveFavs(list); dlg.dismiss(); toast("삭제됨")
+                }
+                .setNegativeButton("취소", null)
+                .show()
+            true
         }
     }
 
