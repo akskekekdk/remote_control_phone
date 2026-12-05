@@ -15,6 +15,8 @@ import time
 import numpy as np
 
 RETRY_SEC = 120
+STALL_SEC = 3.0      # dxcam 이 이 시간 동안 '변화 없음'만 돌려주면 정말 정지인지 확인
+RESET_GAP = 30.0     # 재초기화 사이 최소 간격
 
 
 class Capturer:
@@ -28,6 +30,8 @@ class Capturer:
         self._last = None
         self._retry_at = 0.0
         self._warned = False
+        self._none_since = None
+        self._reset_ok_at = 0.0
 
     # ---- dxcam ----
     def _dx_init(self, mon):
@@ -78,14 +82,43 @@ class Capturer:
             try:
                 f = self._cam.grab()
                 if f is None:             # 화면이 안 바뀜 → 직전 프레임 재사용
-                    f = self._last
+                    f = self._stalled_check()
                 else:
+                    self._none_since = None
                     self._last = f
                 if f is not None:
                     return f
             except Exception as e:  # noqa
                 self._dx_fail(e)
         return self._grab_mss()
+
+    def _stalled_check(self):
+        """dxcam 이 계속 '변화 없음'만 돌려줄 때: 진짜 정지 화면인지, dxcam 이 멈춘 건지 mss 로 한 번 확인한다.
+        (더미 플러그/해상도 변경/화면 전환 뒤에 dxcam 이 멈춰 검은 화면·0fps 가 되는 경우 대비)"""
+        now = time.monotonic()
+        if self._none_since is None:
+            self._none_since = now
+            return self._last
+        if now - self._none_since < STALL_SEC or now < self._reset_ok_at:
+            return self._last
+        self._none_since = now           # 다음 확인은 STALL_SEC 뒤
+        try:
+            chk = self._grab_mss()
+        except Exception:
+            return self._last
+        last = self._last
+        same = (last is not None and chk.shape == last.shape and
+                np.count_nonzero(np.abs(chk[::16, ::16, :3].astype(np.int16)
+                                        - last[::16, ::16, :3]) > 8) < 0.01 * chk[::16, ::16, 0].size)
+        if same:
+            return last
+        print("[캡처] 화면이 바뀌었는데 DXGI 가 멈춤 → DXGI 다시 시작")
+        self._reset_ok_at = now + RESET_GAP
+        warned, self._warned = self._warned, True     # '사용 불가' 안내는 내지 않음
+        self._dx_fail("멈춤 감지")
+        self._warned = warned
+        self._retry_at = 0.0
+        return chk
 
     def _grab_mss(self):
         sct = getattr(self._tl, "sct", None)
