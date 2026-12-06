@@ -146,6 +146,24 @@
         android:clickable="true"
         android:focusable="true" />
 
+    <!-- 공기계 전원: 짧게 = 화면 끄기/켜기, 길게 = 전원 메뉴(끄기/재시작) -->
+    <TextView
+        android:id="@+id/btnPower"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="52dp"
+        android:layout_marginEnd="10dp"
+        android:background="@drawable/navbtn_bg"
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="10dp"
+        android:text="⏻ 전원"
+        android:textColor="#FF8A80"
+        android:textSize="13sp"
+        android:textStyle="bold"
+        android:clickable="true"
+        android:focusable="true" />
+
     <!-- 진단 정보 (화질 아이콘 길게 누르면 켜짐) -->
     <TextView
         android:id="@+id/txtDebug"

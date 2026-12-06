@@ -1,6 +1,6 @@
 {
-  "versionCode": 60,
-  "versionName": "2.49",
+  "versionCode": 61,
+  "versionName": "2.50",
   "apkUrl": "https://github.com/akskekekdk/remote_control_phone/raw/main/dist/app-release.apk",
-  "notes": "즐겨찾기 영역: 자주 보는 영역을 이름 붙여 여러 개 저장하고(영역 → ★저장), 영역 버튼을 길게 누르거나 ★목록에서 바로 불러옵니다(길게 누르면 삭제). 확대 떨림 완화: 확대/이동을 프레임마다 부드럽게 따라가고 정수 픽셀로 맞춥니다."
+  "notes": "전원 버튼 추가: 공기계 화면 끄기/켜기(짧게 누름), 전원 메뉴(길게 누름, Android 12 이상). 화면을 꺼도 앱은 계속 실행되어 다시 켤 수 있습니다."
 }

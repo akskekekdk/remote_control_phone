@@ -164,6 +164,14 @@ class WebRtcClientActivity : AppCompatActivity() {
         b.btnRecents.setOnClickListener { sendInput(InputCodec.key(2)) }
         b.btnVolUp.setOnClickListener { sendInput(InputCodec.key(3)) }
         b.btnVolDown.setOnClickListener { sendInput(InputCodec.key(4)) }
+        b.btnPower.setOnClickListener {
+            if (remoteTrack == null) { toast("먼저 연결한 뒤 사용하세요"); return@setOnClickListener }
+            sendInput(InputCodec.key(5)); toast("화면 끄기/켜기")
+        }
+        b.btnPower.setOnLongClickListener {
+            if (remoteTrack == null) { toast("먼저 연결한 뒤 사용하세요"); return@setOnLongClickListener true }
+            sendInput(InputCodec.key(6)); toast("전원 메뉴 (Android 12 이상)"); true
+        }
         b.btnReconnect.setOnClickListener {
             if (prefs.has(Prefs.NET_URL) && prefs.has(Prefs.NET_CODE) && prefs.has(Prefs.NET_PIN)) {
                 toast("재연결 중…"); autoReconnect()

@@ -54,6 +54,8 @@ class ControlAccessibilityService : AccessibilityService() {
         when (keycode) {
             3 -> { adjustVolume(raise = true); return }
             4 -> { adjustVolume(raise = false); return }
+            5 -> { toggleScreen(); return }
+            6 -> { powerMenu(); return }
         }
         val action = when (keycode) {
             0 -> GLOBAL_ACTION_BACK
@@ -62,6 +64,32 @@ class ControlAccessibilityService : AccessibilityService() {
             else -> return
         }
         performGlobalAction(action)
+    }
+
+    /** 화면 끄기/켜기. 켜져 있으면 잠금(화면 꺼짐), 꺼져 있으면 깨운다. (앱은 계속 실행되어 다시 켤 수 있음) */
+    private fun toggleScreen() {
+        try {
+            val pm = getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
+            if (pm.isInteractive) {
+                if (android.os.Build.VERSION.SDK_INT >= 28) performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
+                else Log.w(TAG, "화면 끄기는 Android 9 이상에서만 지원")
+            } else {
+                @Suppress("DEPRECATION")
+                val wl = pm.newWakeLock(
+                    android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
+                        android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                        android.os.PowerManager.ON_AFTER_RELEASE,
+                    "remotectl:wake")
+                wl.acquire(3000)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "toggleScreen: ${e.message}")
+        }
+    }
+
+    /** 전원 메뉴(전원 끄기/다시 시작) 띄우기 — Android 12 이상. 끈 뒤에는 기기의 전원 버튼으로만 켤 수 있음. */
+    private fun powerMenu() {
+        if (android.os.Build.VERSION.SDK_INT >= 31) performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)
     }
 
     /** B 미디어(게임) 볼륨 조절 */
