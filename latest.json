@@ -1,6 +1,6 @@
 {
-  "versionCode": 61,
-  "versionName": "2.50",
+  "versionCode": 62,
+  "versionName": "2.51",
   "apkUrl": "https://github.com/akskekekdk/remote_control_phone/raw/main/dist/app-release.apk",
-  "notes": "전원 버튼 추가: 공기계 화면 끄기/켜기(짧게 누름), 전원 메뉴(길게 누름, Android 12 이상). 화면을 꺼도 앱은 계속 실행되어 다시 켤 수 있습니다."
+  "notes": "전원 버튼을 재연결 버튼 옆(왼쪽)으로 옮겼습니다. 짧게=화면 끄기/켜기, 길게=전원 메뉴(Android 12 이상)."
 }
