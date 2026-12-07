@@ -1,6 +1,6 @@
 {
-  "versionCode": 62,
-  "versionName": "2.51",
+  "versionCode": 63,
+  "versionName": "2.52",
   "apkUrl": "https://github.com/akskekekdk/remote_control_phone/raw/main/dist/app-release.apk",
-  "notes": "전원 버튼을 재연결 버튼 옆(왼쪽)으로 옮겼습니다. 짧게=화면 끄기/켜기, 길게=전원 메뉴(Android 12 이상)."
+  "notes": "전원·재연결 버튼이 상태바(시계, 배터리 등)와 겹치던 문제를 수정했습니다(상태바 아래로 배치). 전원 아이콘 글자가 깨지던 것도 고쳤습니다."
 }

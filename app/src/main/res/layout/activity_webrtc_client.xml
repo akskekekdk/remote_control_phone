@@ -130,6 +130,7 @@
 
     <!-- 오른쪽 위: 전원(짧게=화면 끄기/켜기, 길게=전원 메뉴) + 재연결 -->
     <LinearLayout
+        android:id="@+id/topButtons"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="top|end"
@@ -145,7 +146,7 @@
             android:background="@drawable/navbtn_bg"
             android:paddingHorizontal="16dp"
             android:paddingVertical="10dp"
-            android:text="⏻ 전원"
+            android:text="🔌 전원"
             android:textColor="#FF8A80"
             android:textSize="13sp"
             android:textStyle="bold"
