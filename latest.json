@@ -1,6 +1,6 @@
 {
-  "versionCode": 63,
-  "versionName": "2.52",
+  "versionCode": 64,
+  "versionName": "2.53",
   "apkUrl": "https://github.com/akskekekdk/remote_control_phone/raw/main/dist/app-release.apk",
-  "notes": "전원·재연결 버튼이 상태바(시계, 배터리 등)와 겹치던 문제를 수정했습니다(상태바 아래로 배치). 전원 아이콘 글자가 깨지던 것도 고쳤습니다."
+  "notes": "공기계 화면이 꺼진 상태에서 접속이 오래 걸리던 문제를 개선했습니다: 화면이 꺼져도 CPU·와이파이가 잠들지 않게 유지하고, 조종 측이 접속하면 꺼진 화면을 자동으로 깨웁니다. (조종받는 쪽 폰 앱도 업데이트 필요)"
 }

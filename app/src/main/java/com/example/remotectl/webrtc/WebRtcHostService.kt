@@ -92,9 +92,52 @@ class WebRtcHostService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    // 화면이 꺼져도(절전) CPU·와이파이가 잠들지 않게 잡아 둔다 → 조종 측 접속이 느려지지 않음
+    private var cpuLock: android.os.PowerManager.WakeLock? = null
+    private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
+
+    private fun acquireLocks() {
+        try {
+            if (cpuLock == null) {
+                val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+                cpuLock = pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "remotectl:host").apply {
+                    setReferenceCounted(false); acquire()
+                }
+            }
+            if (wifiLock == null) {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager
+                val mode = if (Build.VERSION.SDK_INT >= 29) android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                           else android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                wifiLock = wm.createWifiLock(mode, "remotectl:wifi").apply { setReferenceCounted(false); acquire() }
+            }
+        } catch (e: Exception) { Log.w(TAG, "locks: ${e.message}") }
+    }
+
+    private fun releaseLocks() {
+        try { cpuLock?.let { if (it.isHeld) it.release() } } catch (_: Exception) {}
+        try { wifiLock?.let { if (it.isHeld) it.release() } } catch (_: Exception) {}
+        cpuLock = null; wifiLock = null
+    }
+
+    /** 조종 측이 접속했는데 화면이 꺼져 있으면 깨운다(꺼진 화면은 캡처할 영상이 없어 연결이 늦어짐). */
+    private fun wakeScreenIfOff() {
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+            if (!pm.isInteractive) {
+                @Suppress("DEPRECATION")
+                pm.newWakeLock(
+                    android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
+                        android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                        android.os.PowerManager.ON_AFTER_RELEASE,
+                    "remotectl:wake").acquire(5000)
+            }
+        } catch (e: Exception) { Log.w(TAG, "wake: ${e.message}") }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) { stopEverything(); stopSelf(); return START_NOT_STICKY }
         startForeground(NOTIF_ID, buildNotification())
+        acquireLocks()
 
         val code = intent?.getIntExtra(EXTRA_CODE, 0) ?: 0
         val data = intent?.getParcelableExtra<Intent>(EXTRA_DATA) ?: run { stopSelf(); return START_NOT_STICKY }
@@ -319,6 +362,7 @@ class WebRtcHostService : Service() {
                     signaling?.sendAuthFail()
                     return
                 }
+                wakeScreenIfOff()
                 // A가 정한 중계 사용 여부에 맞춘다(같은 망이면 직접, 떨어지면 중계)
                 forceRelay = relay
                 // 실제 새 핸드셰이크 → 이때만 새 PeerConnection 생성 후 offer
@@ -340,6 +384,7 @@ class WebRtcHostService : Service() {
     }
 
     private fun stopEverything() {
+        releaseLocks()
         try { signaling?.close() } catch (_: Exception) {}
         try { capturer?.stopCapture() } catch (_: Exception) {}
         try { capturer?.dispose() } catch (_: Exception) {}
