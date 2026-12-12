@@ -104,8 +104,34 @@ class WebRtcHostActivity : AppCompatActivity() {
         }
     }
 
+    private var askedBattery = false
+
+    /** 충전 중이 아닐 때 절전(Doze)이 앱의 네트워크를 막아 연결이 안 되는 문제 → 배터리 최적화 예외로 두도록 안내. */
+    private fun ensureBatteryExemption() {
+        if (Build.VERSION.SDK_INT < 23 || askedBattery) return
+        val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+        if (pm.isIgnoringBatteryOptimizations(packageName)) return
+        askedBattery = true
+        android.app.AlertDialog.Builder(this)
+            .setTitle("항상 접속되게 하려면")
+            .setMessage("충전 중이 아니고 화면이 꺼져 있으면 폰이 절전 모드로 들어가 접속이 안 될 수 있습니다.\n\n" +
+                "다음 화면에서 '허용'을 눌러 이 앱을 배터리 최적화에서 제외해 주세요.\n" +
+                "(삼성: 설정 → 배터리 → 백그라운드 사용 제한 → 이 앱을 '제한 없음'으로 두면 더 확실합니다)")
+            .setPositiveButton("설정 열기") { _, _ ->
+                try {
+                    startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        android.net.Uri.parse("package:$packageName")))
+                } catch (_: Exception) {
+                    try { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } catch (_: Exception) {}
+                }
+            }
+            .setNegativeButton("나중에", null)
+            .show()
+    }
+
     override fun onResume() {
         super.onResume()
+        ensureBatteryExemption()
         b.txtAccessibility.text = if (isAccessibilityEnabled())
             "접근성 서비스: 켜짐 ✓" else "접근성 서비스: 꺼짐 (조종하려면 필요)"
     }

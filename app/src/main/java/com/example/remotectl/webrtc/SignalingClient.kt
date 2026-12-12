@@ -54,16 +54,26 @@ class SignalingClient(
     private val scheduler = java.util.concurrent.Executors.newSingleThreadScheduledExecutor()
 
     /** 연결이 끊기면 자동으로 다시 붙는다 (서버가 잠들었다 깨어나도 방으로 복귀). */
-    private fun scheduleReconnect() {
-        if (!active) return
+    @Volatile private var gen = 0   // 연결마다 올라가는 번호: 교체된(낡은) 연결의 콜백은 무시
+
+    private fun scheduleReconnect(g: Int) {
+        if (!active || g != gen) return
         try {
-            scheduler.schedule({ if (active) connect() }, 3, TimeUnit.SECONDS)
+            scheduler.schedule({ if (active && g == gen) connect() }, 3, TimeUnit.SECONDS)
         } catch (_: Exception) {}
+    }
+
+    /** 네트워크가 돌아왔거나 절전에서 깨어났을 때: 3초 기다리지 않고 지금 바로 다시 붙는다. */
+    fun reconnectNow() {
+        if (!active) return
+        try { ws?.cancel() } catch (_: Exception) {}
+        connect()
     }
 
     fun connect() {
         if (!active) return
         connectCount++
+        val myGen = ++gen
         // 주소 오타(예: wws://) 같은 잘못된 URL 로도 앱이 죽지 않게 처리.
         val req = try {
             Request.Builder().url(url.trim()).build()
@@ -102,15 +112,17 @@ class SignalingClient(
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (myGen != gen) return   // 이미 새 연결로 교체됨
                 Log.w(TAG, "ws fail: ${t.message}")
                 listener.onError(t.message ?: "연결 실패")
-                scheduleReconnect()
+                scheduleReconnect(myGen)
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (myGen != gen) return
                 listener.onClosed()
                 // 4000 = 새 연결로 교체, 4001 = 시도 과다로 잠김 → 자동 재접속하지 않음
-                if (code != 4000 && code != 4001) scheduleReconnect()
+                if (code != 4000 && code != 4001) scheduleReconnect(myGen)
             }
         })
     }

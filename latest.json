@@ -1,6 +1,6 @@
 {
-  "versionCode": 64,
-  "versionName": "2.53",
+  "versionCode": 65,
+  "versionName": "2.54",
   "apkUrl": "https://github.com/akskekekdk/remote_control_phone/raw/main/dist/app-release.apk",
-  "notes": "공기계 화면이 꺼진 상태에서 접속이 오래 걸리던 문제를 개선했습니다: 화면이 꺼져도 CPU·와이파이가 잠들지 않게 유지하고, 조종 측이 접속하면 꺼진 화면을 자동으로 깨웁니다. (조종받는 쪽 폰 앱도 업데이트 필요)"
+  "notes": "충전 중이 아닐 때 조종받는 폰에 접속이 안 되던 문제 개선: 배터리 최적화 예외 요청(공유 화면에서 안내), 네트워크가 돌아오면 신호 연결을 즉시 복구, 낡은 연결 콜백 무시. (조종받는 쪽 폰 앱 업데이트 필요)"
 }

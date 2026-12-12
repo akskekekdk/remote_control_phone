@@ -93,6 +93,33 @@ class WebRtcHostService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     // 화면이 꺼져도(절전) CPU·와이파이가 잠들지 않게 잡아 둔다 → 조종 측 접속이 느려지지 않음
+    private var netCb: android.net.ConnectivityManager.NetworkCallback? = null
+
+    /** 절전·네트워크 전환으로 신호 연결이 조용히 죽었어도, 네트워크가 (다시) 잡히는 즉시 복구한다. */
+    private fun watchNetwork() {
+        try {
+            if (netCb != null) return
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+            var first = true
+            val cb = object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) {
+                    if (first) { first = false; return }   // 등록 직후의 첫 호출은 무시
+                    Log.i(TAG, "network available → signaling reconnect")
+                    signaling?.reconnectNow()
+                }
+            }
+            cm.registerDefaultNetworkCallback(cb)
+            netCb = cb
+        } catch (e: Exception) { Log.w(TAG, "watchNetwork: ${e.message}") }
+    }
+
+    private fun unwatchNetwork() {
+        try {
+            netCb?.let { (getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).unregisterNetworkCallback(it) }
+        } catch (_: Exception) {}
+        netCb = null
+    }
+
     private var cpuLock: android.os.PowerManager.WakeLock? = null
     private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
 
@@ -138,6 +165,7 @@ class WebRtcHostService : Service() {
         if (intent?.action == ACTION_STOP) { stopEverything(); stopSelf(); return START_NOT_STICKY }
         startForeground(NOTIF_ID, buildNotification())
         acquireLocks()
+        watchNetwork()
 
         val code = intent?.getIntExtra(EXTRA_CODE, 0) ?: 0
         val data = intent?.getParcelableExtra<Intent>(EXTRA_DATA) ?: run { stopSelf(); return START_NOT_STICKY }
@@ -385,6 +413,7 @@ class WebRtcHostService : Service() {
 
     private fun stopEverything() {
         releaseLocks()
+        unwatchNetwork()
         try { signaling?.close() } catch (_: Exception) {}
         try { capturer?.stopCapture() } catch (_: Exception) {}
         try { capturer?.dispose() } catch (_: Exception) {}
