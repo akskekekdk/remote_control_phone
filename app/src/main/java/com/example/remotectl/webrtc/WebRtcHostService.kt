@@ -104,6 +104,7 @@ class WebRtcHostService : Service() {
                 val sc = signaling
                 if (sc != null && !sc.isOpen && System.currentTimeMillis() - sc.closedSince > 15_000) {
                     Log.w(TAG, "watchdog: signaling down → reconnect")
+                    notifyState("신호 끊김 — 재연결 중…")
                     sc.reconnectNow()
                 }
             } catch (_: Exception) {}
@@ -227,8 +228,14 @@ class WebRtcHostService : Service() {
             relayAvailable = (!cfKey.isNullOrBlank() && CloudflareTurn.lastResult.startsWith("OK")) ||
                 !turnUrl.isNullOrBlank()
             mainHandler.post {
-                initWebRtc(data, ice)
-                startSignaling(signalUrl, room)
+                try {
+                    initWebRtc(data, ice)
+                    startSignaling(signalUrl, room)
+                } catch (e: Throwable) {
+                    // 화면 캡처 권한 만료/재사용 등으로 시작 실패 → 알림만 남은 '멈춘 앱'이 되지 않게 정리
+                    Log.e(TAG, "init failed: ${e.javaClass.simpleName}: ${e.message}")
+                    stopEverything(); stopSelf()
+                }
             }
         }, "rc-ice").start()
         return START_STICKY
@@ -308,9 +315,10 @@ class WebRtcHostService : Service() {
     }
 
     /** 접속(재접속)마다 새 PeerConnection 을 만든다 → A가 나갔다 다시 와도 연결됨. */
-    private fun createPeerConnection() {
+    private fun createPeerConnection(): Boolean {
         disposePeerConnection()
         offered = false
+        val fac = factory ?: run { Log.e(TAG, "createPeerConnection: factory 없음"); return false }
 
         val rtcConfig = PeerConnection.RTCConfiguration(iceServers).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
@@ -319,15 +327,15 @@ class WebRtcHostService : Service() {
             if (forceRelay && relayAvailable)
                 iceTransportsType = PeerConnection.IceTransportsType.RELAY
         }
-        val newPc = factory!!.createPeerConnection(rtcConfig, object : PcObserver() {
+        val newPc = fac.createPeerConnection(rtcConfig, object : PcObserver() {
             override fun onIceCandidate(c: IceCandidate) {
                 signaling?.sendCandidate(c.sdp, c.sdpMid, c.sdpMLineIndex)
             }
-        }) ?: return
+        }) ?: run { Log.e(TAG, "createPeerConnection 실패"); return false }
         // 재접속마다 영상 트랙을 새로 만들어 붙인다.
         // (닫힌 PeerConnection 에 붙었던 트랙을 재사용하면 새 연결에서 프레임이 안 나감 → 0x0)
         try { videoTrack?.dispose() } catch (_: Exception) {}
-        videoTrack = factory!!.createVideoTrack("screen${System.nanoTime()}", videoSource)
+        videoTrack = fac.createVideoTrack("screen${System.nanoTime()}", videoSource)
         videoSender = newPc.addTrack(videoTrack, listOf("stream0"))
         applyBitrateCap()
         val dc = newPc.createDataChannel("input", DataChannel.Init())
@@ -365,6 +373,7 @@ class WebRtcHostService : Service() {
             }
         })
         pc = newPc
+        return true
     }
 
     private var videoSender: org.webrtc.RtpSender? = null
@@ -392,21 +401,28 @@ class WebRtcHostService : Service() {
         }
     }
 
+    @Volatile private var lastOfferAt = 0L
+
     private fun createAndSendOffer() {
         if (offered) return
+        val p = pc ?: run { Log.e(TAG, "offer 만들 PeerConnection 없음"); return }
         offered = true
-        val p = pc ?: return
         p.createOffer(object : SdpObserverAdapter() {
             override fun onCreateSuccess(desc: SessionDescription) {
                 p.setLocalDescription(SdpObserverAdapter(), desc)
                 signaling?.sendOffer(desc.description)
+                lastOfferAt = System.currentTimeMillis()
+            }
+            override fun onCreateFailure(error: String?) {
+                Log.e(TAG, "createOffer 실패: $error")
+                offered = false   // 다음 접속 시도에서 다시 만들 수 있게
             }
         }, MediaConstraints())
     }
 
     private fun startSignaling(url: String, room: String) {
         signaling = SignalingClient(url, room, "host", object : SignalingClient.Listener {
-            override fun onConnected() { Log.i(TAG, "signaling connected (host)") }
+            override fun onConnected() { Log.i(TAG, "signaling connected (host)"); notifyState("접속 대기 중 (신호 연결됨)") }
             override fun onPeerJoined() {
                 // 주의: 여기서 PeerConnection 을 재생성하지 않는다.
                 // 신호 WebSocket 이 잠깐 끊겼다 붙어도 peer-joined 가 다시 오는데,
@@ -417,7 +433,7 @@ class WebRtcHostService : Service() {
             }
             override fun onPeerLeft() { Log.i(TAG, "client left") }
             override fun onError(message: String) { Log.w(TAG, "signaling error: $message") }
-            override fun onClosed() {}
+            override fun onClosed() { notifyState("신호 끊김 — 재연결 중…") }
             override fun onOffer(sdp: String) {}   // host 가 offer 를 만드는 쪽
             override fun onAuthFail() {}            // host 는 PIN 을 검증하는 쪽
 
@@ -428,12 +444,20 @@ class WebRtcHostService : Service() {
                     signaling?.sendAuthFail()
                     return
                 }
+                // 같은 접속의 인증이 재전송돼(조종 측 재시도) 연달아 오면 협상 중인 연결을 다시 만들지 않는다.
+                if (System.currentTimeMillis() - lastOfferAt < 4000 && pc != null) {
+                    Log.i(TAG, "duplicate auth ignored"); return
+                }
                 wakeScreenIfOff()
                 // A가 정한 중계 사용 여부에 맞춘다(같은 망이면 직접, 떨어지면 중계)
                 forceRelay = relay
                 // 실제 새 핸드셰이크 → 이때만 새 PeerConnection 생성 후 offer
-                createPeerConnection()
+                if (!createPeerConnection()) {
+                    Log.w(TAG, "PeerConnection 생성 실패 → 1회 재시도")
+                    if (!createPeerConnection()) return
+                }
                 createAndSendOffer()
+                notifyState("접속 중…")
             }
 
             override fun onAnswer(sdp: String) {
@@ -470,7 +494,15 @@ class WebRtcHostService : Service() {
 
     override fun onDestroy() { stopEverything(); super.onDestroy() }
 
-    private fun buildNotification(): Notification {
+    /** 알림 문구로 호스트 상태를 보여 준다(멈춘 건지 대기 중인지 구분). */
+    private fun notifyState(text: String) {
+        try {
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.notify(NOTIF_ID, buildNotification(text))
+        } catch (_: Exception) {}
+    }
+
+    private fun buildNotification(text: String = "이 폰의 화면이 원격으로 공유되고 있습니다"): Notification {
         val nm = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             nm.createNotificationChannel(
@@ -479,7 +511,7 @@ class WebRtcHostService : Service() {
         }
         return Notification.Builder(this, CHANNEL)
             .setContentTitle("화면 공유 중 (인터넷)")
-            .setContentText("이 폰의 화면이 원격으로 공유되고 있습니다")
+            .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_menu_share)
             .setOngoing(true)
             .build()

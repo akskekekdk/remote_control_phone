@@ -1,6 +1,6 @@
 {
-  "versionCode": 66,
-  "versionName": "2.55",
+  "versionCode": 67,
+  "versionName": "2.56",
   "apkUrl": "https://github.com/akskekekdk/remote_control_phone/raw/main/dist/app-release.apk",
-  "notes": "조종받는 폰이 멈춘 것처럼 응답하지 않던 문제 대비: 신호 연결을 20초마다 감시해 끊겨 있으면 즉시 복구, 화면 켜짐·충전기 연결 시 바로 점검, 죽은 연결 감지 속도를 높였습니다(핑 15초). (조종받는 쪽 폰 앱 업데이트 필요)"
+  "notes": "화면 공유(호스트) 점검·수정: 접속 처리 중 오류로 offer가 안 나가던 경로 수정, 낡은 연결의 늦은 메시지 동시 처리 방지, 초기화 실패 시 알림만 남는 멈춘 앱 방지, 조종 측 인증 자동 재전송(8초), 알림에 호스트 상태(대기/신호 끊김) 표시. (양쪽 폰 앱 업데이트 필요)"
 }

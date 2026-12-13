@@ -97,6 +97,7 @@ class SignalingClient(
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
+                if (myGen != gen) return   // 교체된 낡은 연결의 늦은 메시지는 무시(두 스레드가 동시에 처리하는 것 방지)
                 try {
                     val o = JSONObject(text)
                     when (o.optString("type")) {
@@ -113,8 +114,8 @@ class SignalingClient(
                         "auth-fail" -> listener.onAuthFail()
                         "error" -> listener.onError(o.optString("message", "unknown"))
                     }
-                } catch (e: Exception) {
-                    Log.w(TAG, "bad msg: ${e.message}")
+                } catch (e: Throwable) {   // 네이티브 오류까지 잡아 읽기 스레드가 죽지 않게
+                    Log.w(TAG, "bad msg: ${e.javaClass.simpleName}: ${e.message}")
                 }
             }
 

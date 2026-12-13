@@ -40,6 +40,8 @@ class WebRtcClientActivity : AppCompatActivity() {
     // 현재 보고 있는 영역(전체 화면 기준 0~1). 전체=(0,0,1,1)
     private val curCrop = floatArrayOf(0f, 0f, 1f, 1f)
     @Volatile private var offerSent = false
+    @Volatile private var gotOffer = false
+    @Volatile private var authTries = 0
     private var pin = ""
     private val prefs by lazy { Prefs(this) }
     private var reconnectOnResume = false
@@ -507,7 +509,11 @@ class WebRtcClientActivity : AppCompatActivity() {
             override fun onConnected() { setStatus("서버 연결됨, 상대 대기…") }
             override fun onPeerJoined() {
                 // 상대(host)가 있으면 PIN 전송 → host 가 검증 후 offer 를 보냄
-                if (!offerSent) { offerSent = true; signaling?.sendAuth(pin, relayMode) }
+                if (!offerSent) {
+                    offerSent = true; gotOffer = false; authTries = 1
+                    signaling?.sendAuth(pin, relayMode)
+                    scheduleAuthRetry()
+                }
             }
             override fun onPeerLeft() {
                 offerSent = false // 상대(B)가 돌아오면 다시 인증하도록
@@ -525,6 +531,7 @@ class WebRtcClientActivity : AppCompatActivity() {
 
             // host 가 보낸 offer 를 받아 answer 생성
             override fun onOffer(sdp: String) {
+                gotOffer = true
                 val p = pc ?: return
                 p.setRemoteDescription(object : SdpObserverAdapter() {
                     override fun onSetSuccess() {
@@ -1035,6 +1042,18 @@ class WebRtcClientActivity : AppCompatActivity() {
             b.txtStatus.text = s
             if (b.txtConnecting.visibility == View.VISIBLE) b.txtConnecting.text = s
         }
+    }
+
+    /** 인증을 보냈는데 8초 안에 offer 가 안 오면(상대 신호 연결이 죽어 있었던 경우 등) 인증을 다시 보낸다(최대 3번). */
+    private fun scheduleAuthRetry() {
+        mainHandler.postDelayed({
+            if (!gotOffer && remoteTrack == null && authTries < 3 && !isFinishing && !isDestroyed && signaling != null) {
+                authTries++
+                setStatus("상대 응답 대기… (재시도 $authTries)")
+                signaling?.sendAuth(pin, relayMode)
+                scheduleAuthRetry()
+            }
+        }, 8000)
     }
 
     // 너무 오래 연결 안 되면 입력창으로(무한 "연결 중…" 방지)
