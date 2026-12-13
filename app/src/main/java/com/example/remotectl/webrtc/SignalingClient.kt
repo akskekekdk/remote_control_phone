@@ -44,7 +44,7 @@ class SignalingClient(
     private var ws: WebSocket? = null
     private val http = OkHttpClient.Builder()
         // 죽은 연결 감지를 위해 핑은 유지하되 간격을 넉넉히(40s) → LTE 에서 오탐 줄임
-        .pingInterval(40, TimeUnit.SECONDS)
+        .pingInterval(15, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
 
@@ -54,6 +54,10 @@ class SignalingClient(
     private val scheduler = java.util.concurrent.Executors.newSingleThreadScheduledExecutor()
 
     /** 연결이 끊기면 자동으로 다시 붙는다 (서버가 잠들었다 깨어나도 방으로 복귀). */
+    @Volatile var isOpen = false      // 신호 연결이 지금 살아 있는가(호스트 감시용)
+        private set
+    @Volatile var closedSince = System.currentTimeMillis()   // 마지막으로 연결이 없어진 시각
+        private set
     @Volatile private var gen = 0   // 연결마다 올라가는 번호: 교체된(낡은) 연결의 콜백은 무시
 
     private fun scheduleReconnect(g: Int) {
@@ -67,6 +71,7 @@ class SignalingClient(
     fun reconnectNow() {
         if (!active) return
         try { ws?.cancel() } catch (_: Exception) {}
+        isOpen = false; closedSince = System.currentTimeMillis()
         connect()
     }
 
@@ -84,6 +89,8 @@ class SignalingClient(
         }
         ws = http.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (myGen != gen) { try { webSocket.cancel() } catch (_: Exception) {}; return }
+                isOpen = true
                 Log.i(TAG, "ws open")
                 send(JSONObject().put("type", "join").put("room", room).put("role", role))
                 listener.onConnected()
@@ -113,6 +120,7 @@ class SignalingClient(
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (myGen != gen) return   // 이미 새 연결로 교체됨
+                isOpen = false; closedSince = System.currentTimeMillis()
                 Log.w(TAG, "ws fail: ${t.message}")
                 listener.onError(t.message ?: "연결 실패")
                 scheduleReconnect(myGen)
@@ -120,6 +128,7 @@ class SignalingClient(
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (myGen != gen) return
+                isOpen = false; closedSince = System.currentTimeMillis()
                 listener.onClosed()
                 // 4000 = 새 연결로 교체, 4001 = 시도 과다로 잠김 → 자동 재접속하지 않음
                 if (code != 4000 && code != 4001) scheduleReconnect(myGen)

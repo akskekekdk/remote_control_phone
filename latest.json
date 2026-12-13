@@ -1,6 +1,6 @@
 {
-  "versionCode": 65,
-  "versionName": "2.54",
+  "versionCode": 66,
+  "versionName": "2.55",
   "apkUrl": "https://github.com/akskekekdk/remote_control_phone/raw/main/dist/app-release.apk",
-  "notes": "충전 중이 아닐 때 조종받는 폰에 접속이 안 되던 문제 개선: 배터리 최적화 예외 요청(공유 화면에서 안내), 네트워크가 돌아오면 신호 연결을 즉시 복구, 낡은 연결 콜백 무시. (조종받는 쪽 폰 앱 업데이트 필요)"
+  "notes": "조종받는 폰이 멈춘 것처럼 응답하지 않던 문제 대비: 신호 연결을 20초마다 감시해 끊겨 있으면 즉시 복구, 화면 켜짐·충전기 연결 시 바로 점검, 죽은 연결 감지 속도를 높였습니다(핑 15초). (조종받는 쪽 폰 앱 업데이트 필요)"
 }

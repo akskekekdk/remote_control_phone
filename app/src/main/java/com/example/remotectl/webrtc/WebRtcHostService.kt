@@ -94,6 +94,42 @@ class WebRtcHostService : Service() {
 
     // 화면이 꺼져도(절전) CPU·와이파이가 잠들지 않게 잡아 둔다 → 조종 측 접속이 느려지지 않음
     private var netCb: android.net.ConnectivityManager.NetworkCallback? = null
+    private val wdHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var wakeReceiver: android.content.BroadcastReceiver? = null
+
+    // 감시: 신호 연결이 15초 넘게 끊겨 있으면 바로 다시 붙는다(절전/네트워크 전환으로 조용히 죽었을 때).
+    private val watchdog = object : Runnable {
+        override fun run() {
+            try {
+                val sc = signaling
+                if (sc != null && !sc.isOpen && System.currentTimeMillis() - sc.closedSince > 15_000) {
+                    Log.w(TAG, "watchdog: signaling down → reconnect")
+                    sc.reconnectNow()
+                }
+            } catch (_: Exception) {}
+            wdHandler.postDelayed(this, 20_000)
+        }
+    }
+
+    /** 화면이 켜지거나 충전기가 꽂히면(=폰이 깨어남) 바로 신호 연결을 점검·복구한다. */
+    private fun registerWakeReceiver() {
+        if (wakeReceiver != null) return
+        val r = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: Context?, i: Intent?) {
+                val sc = signaling ?: return
+                if (!sc.isOpen) sc.reconnectNow()
+            }
+        }
+        val f = android.content.IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT)
+            addAction(Intent.ACTION_POWER_CONNECTED); addAction(Intent.ACTION_POWER_DISCONNECTED)
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(r, f, Context.RECEIVER_NOT_EXPORTED)
+            else registerReceiver(r, f)
+            wakeReceiver = r
+        } catch (e: Exception) { Log.w(TAG, "wakeReceiver: ${e.message}") }
+    }
 
     /** 절전·네트워크 전환으로 신호 연결이 조용히 죽었어도, 네트워크가 (다시) 잡히는 즉시 복구한다. */
     private fun watchNetwork() {
@@ -166,6 +202,8 @@ class WebRtcHostService : Service() {
         startForeground(NOTIF_ID, buildNotification())
         acquireLocks()
         watchNetwork()
+        registerWakeReceiver()
+        wdHandler.removeCallbacks(watchdog); wdHandler.postDelayed(watchdog, 20_000)
 
         val code = intent?.getIntExtra(EXTRA_CODE, 0) ?: 0
         val data = intent?.getParcelableExtra<Intent>(EXTRA_DATA) ?: run { stopSelf(); return START_NOT_STICKY }
@@ -414,6 +452,9 @@ class WebRtcHostService : Service() {
     private fun stopEverything() {
         releaseLocks()
         unwatchNetwork()
+        wdHandler.removeCallbacks(watchdog)
+        try { wakeReceiver?.let { unregisterReceiver(it) } } catch (_: Exception) {}
+        wakeReceiver = null
         try { signaling?.close() } catch (_: Exception) {}
         try { capturer?.stopCapture() } catch (_: Exception) {}
         try { capturer?.dispose() } catch (_: Exception) {}
