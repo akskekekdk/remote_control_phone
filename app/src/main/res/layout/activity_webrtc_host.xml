@@ -138,5 +138,12 @@
             android:text=""
             android:textColor="#FFCC80"
             android:layout_marginTop="16dp" />
+
+        <Button
+            android:id="@+id/btnCopyLog"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="연결 로그 복사 (분석용)"
+            android:layout_marginTop="16dp" />
     </LinearLayout>
 </ScrollView>

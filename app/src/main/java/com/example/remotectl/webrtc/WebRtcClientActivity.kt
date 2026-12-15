@@ -7,6 +7,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
 import androidx.appcompat.app.AppCompatActivity
+import com.example.remotectl.AppLog
 import com.example.remotectl.Prefs
 import com.example.remotectl.databinding.ActivityWebrtcClientBinding
 import org.webrtc.DataChannel
@@ -73,6 +74,8 @@ class WebRtcClientActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         b = ActivityWebrtcClientBinding.inflate(layoutInflater)
         setContentView(b.root)
+        AppLog.init(this)
+        AppLog.log("조종", "화면 열림")
 
         // 시스템 바(상태바/네비게이션바)만큼 여백 → 영상은 상태바 아래, 버튼은 네비바 위
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(b.contentRoot) { v, insets ->
@@ -166,6 +169,10 @@ class WebRtcClientActivity : AppCompatActivity() {
         b.btnRecents.setOnClickListener { sendInput(InputCodec.key(2)) }
         b.btnVolUp.setOnClickListener { sendInput(InputCodec.key(3)) }
         b.btnVolDown.setOnClickListener { sendInput(InputCodec.key(4)) }
+        b.btnLog.setOnClickListener {
+            val ok = AppLog.copyToClipboard(this)
+            toast(if (ok) "로그를 복사했습니다. 대화창에 붙여넣으세요" else "복사 실패")
+        }
         b.btnPower.setOnClickListener {
             if (remoteTrack == null) { toast("먼저 연결한 뒤 사용하세요"); return@setOnClickListener }
             sendInput(InputCodec.key(5)); toast("화면 끄기/켜기")
@@ -252,6 +259,7 @@ class WebRtcClientActivity : AppCompatActivity() {
     /** 저장된 값으로 연결을 다시 맺는다(끊김 자동 복구). 너무 잦은 재연결은 막는다. */
     private fun recoverConnection() {
         if (isFinishing || isDestroyed) return
+        AppLog.log("조종", "자동 복구 시도 (ICE=${pc?.iceConnectionState()})")
         // 이미 다시 연결돼 있으면(스스로 복구됨) 아무것도 하지 않음
         if (pc?.iceConnectionState() == PeerConnection.IceConnectionState.CONNECTED ||
             pc?.iceConnectionState() == PeerConnection.IceConnectionState.COMPLETED) return
@@ -375,6 +383,7 @@ class WebRtcClientActivity : AppCompatActivity() {
 
     private fun start(url: String, code: String) {
         if (factory == null) return
+        AppLog.log("조종", "접속 시작 (서버=${url.substringAfter("://").substringBefore("/")})")
         mainHandler.removeCallbacks(recoveryRunnable)
         if (prefs.has(Prefs.CF_KEY_ID) && UsageMeter.isOver(prefs)) {
             showForm()
@@ -445,6 +454,7 @@ class WebRtcClientActivity : AppCompatActivity() {
                 signaling?.sendCandidate(c.sdp, c.sdpMid, c.sdpMLineIndex)
             }
             override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) {
+                AppLog.log("조종", "ICE 상태: $state")
                 when (state) {
                     PeerConnection.IceConnectionState.CONNECTED,
                     PeerConnection.IceConnectionState.COMPLETED -> {
@@ -464,6 +474,7 @@ class WebRtcClientActivity : AppCompatActivity() {
             }
             override fun onAddTrack(receiver: RtpReceiver?, streams: Array<out MediaStream>?) {
                 val track = receiver?.track()
+                AppLog.log("조종", "영상 트랙 수신")
                 if (track is VideoTrack) {
                     try { remoteTrack?.removeSink(b.renderer) } catch (_: Exception) {}  // 옛 sink 중복 방지
                     remoteTrack = track
@@ -988,6 +999,7 @@ class WebRtcClientActivity : AppCompatActivity() {
 
     /** 연결만 끊는다(팩토리/렌더러는 유지). 돌아오면 '바로 접속'으로 재연결. */
     private fun disconnect() {
+        AppLog.log("조종", "연결 정리(disconnect)")
         mainHandler.removeCallbacks(statsRunnable)
         mainHandler.removeCallbacks(connectTimeout)
         try { remoteTrack?.removeSink(b.renderer) } catch (_: Exception) {}
@@ -1011,6 +1023,7 @@ class WebRtcClientActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        AppLog.log("조종", "앱이 백그라운드로 (30초 뒤 연결 정리 예약)")
         // 바로 끊지 않는다 → 잠깐 홈 갔다 오면 연결 유지되어 즉시 보임.
         // 30초 넘게 안 돌아오면 그때 끊어 데이터 절약.
         mainHandler.removeCallbacks(recoveryRunnable)
@@ -1022,6 +1035,7 @@ class WebRtcClientActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         mainHandler.removeCallbacks(bgDisconnectRunnable) // 복귀했으니 백그라운드 정리 취소
+        AppLog.log("조종", "앱 복귀 (연결중=$connecting, ICE=${pc?.iceConnectionState()})")
         val wasActive = prefs.get(Prefs.SESSION_ACTIVE) == "1"
         val hasSaved = prefs.has(Prefs.NET_URL) && prefs.has(Prefs.NET_CODE) && prefs.has(Prefs.NET_PIN)
         if (connecting || factory == null || !hasSaved) return
@@ -1038,6 +1052,7 @@ class WebRtcClientActivity : AppCompatActivity() {
 
     /** 상태 문구를 txtStatus 와(연결중 화면이면) txtConnecting 양쪽에 표시 */
     private fun setStatus(s: String) {
+        AppLog.log("조종", "상태: $s")
         runOnUiThread {
             b.txtStatus.text = s
             if (b.txtConnecting.visibility == View.VISIBLE) b.txtConnecting.text = s
@@ -1049,6 +1064,7 @@ class WebRtcClientActivity : AppCompatActivity() {
         mainHandler.postDelayed({
             if (!gotOffer && remoteTrack == null && authTries < 3 && !isFinishing && !isDestroyed && signaling != null) {
                 authTries++
+                AppLog.log("조종", "offer 가 안 와서 인증 재전송 ($authTries)")
                 setStatus("상대 응답 대기… (재시도 $authTries)")
                 signaling?.sendAuth(pin, relayMode)
                 scheduleAuthRetry()
@@ -1059,6 +1075,7 @@ class WebRtcClientActivity : AppCompatActivity() {
     // 너무 오래 연결 안 되면 입력창으로(무한 "연결 중…" 방지)
     private val connectTimeout = Runnable {
         if (remoteTrack == null && !isFinishing && !isDestroyed) {
+            AppLog.log("조종", "30초 넘게 연결 안 됨 → 입력창으로 복귀")
             showForm()
             b.txtStatus.text = "연결이 지연됩니다. 다시 시도하거나 설정을 확인하세요."
         }

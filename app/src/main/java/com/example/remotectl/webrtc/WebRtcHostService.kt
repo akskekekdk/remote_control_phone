@@ -12,6 +12,7 @@ import android.os.IBinder
 import android.util.DisplayMetrics
 import android.util.Log
 import android.view.WindowManager
+import com.example.remotectl.AppLog
 import org.webrtc.DataChannel
 import org.webrtc.DefaultVideoDecoderFactory
 import org.webrtc.DefaultVideoEncoderFactory
@@ -104,6 +105,7 @@ class WebRtcHostService : Service() {
                 val sc = signaling
                 if (sc != null && !sc.isOpen && System.currentTimeMillis() - sc.closedSince > 15_000) {
                     Log.w(TAG, "watchdog: signaling down → reconnect")
+                    AppLog.log("호스트", "감시: 신호가 15초 넘게 끊겨 있어 재접속")
                     notifyState("신호 끊김 — 재연결 중…")
                     sc.reconnectNow()
                 }
@@ -117,6 +119,7 @@ class WebRtcHostService : Service() {
         if (wakeReceiver != null) return
         val r = object : android.content.BroadcastReceiver() {
             override fun onReceive(c: Context?, i: Intent?) {
+                AppLog.log("호스트", "기기 이벤트: ${i?.action?.substringAfterLast('.')}")
                 val sc = signaling ?: return
                 if (!sc.isOpen) sc.reconnectNow()
             }
@@ -142,6 +145,7 @@ class WebRtcHostService : Service() {
                 override fun onAvailable(network: android.net.Network) {
                     if (first) { first = false; return }   // 등록 직후의 첫 호출은 무시
                     Log.i(TAG, "network available → signaling reconnect")
+                    AppLog.log("호스트", "네트워크 연결됨 → 신호 즉시 재접속")
                     signaling?.reconnectNow()
                 }
             }
@@ -199,7 +203,16 @@ class WebRtcHostService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) { stopEverything(); stopSelf(); return START_NOT_STICKY }
+        if (intent?.action == ACTION_STOP) {
+            AppLog.log("호스트", "공유 중지 요청")
+            stopEverything()
+            try { stopForeground(true) } catch (_: Exception) {}
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        AppLog.init(applicationContext)
+        AppLog.log("호스트", "서비스 시작 (공유 시작)")
+        running = true
         startForeground(NOTIF_ID, buildNotification())
         acquireLocks()
         watchNetwork()
@@ -234,6 +247,7 @@ class WebRtcHostService : Service() {
                 } catch (e: Throwable) {
                     // 화면 캡처 권한 만료/재사용 등으로 시작 실패 → 알림만 남은 '멈춘 앱'이 되지 않게 정리
                     Log.e(TAG, "init failed: ${e.javaClass.simpleName}: ${e.message}")
+                    AppLog.log("호스트", "초기화 실패: ${e.javaClass.simpleName}: ${e.message}")
                     stopEverything(); stopSelf()
                 }
             }
@@ -284,7 +298,11 @@ class WebRtcHostService : Service() {
 
         // 화면 캡처 → 영상 트랙 (연결과 무관하게 한 번만 생성, 계속 유지)
         capturer = ScreenCapturerAndroid(projectionData, object : MediaProjection.Callback() {
-            override fun onStop() { Log.i(TAG, "projection stopped"); stopEverything(); stopSelf() }
+            override fun onStop() {
+                Log.i(TAG, "projection stopped")
+                AppLog.log("호스트", "화면 캡처 권한이 시스템에 의해 중지됨 → 공유 종료")
+                stopEverything(); try { stopForeground(true) } catch (_: Exception) {}; stopSelf()
+            }
         })
         helper = SurfaceTextureHelper.create("CaptureThread", eglBase.eglBaseContext)
         videoSource = factory!!.createVideoSource(true /* isScreencast */)
@@ -327,9 +345,24 @@ class WebRtcHostService : Service() {
             if (forceRelay && relayAvailable)
                 iceTransportsType = PeerConnection.IceTransportsType.RELAY
         }
+        AppLog.log("호스트", "새 연결 생성 (중계강제=${rtcConfig.iceTransportsType == PeerConnection.IceTransportsType.RELAY})")
         val newPc = fac.createPeerConnection(rtcConfig, object : PcObserver() {
             override fun onIceCandidate(c: IceCandidate) {
                 signaling?.sendCandidate(c.sdp, c.sdpMid, c.sdpMLineIndex)
+            }
+            override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) {
+                AppLog.log("호스트", "ICE 상태: $state")
+                when (state) {
+                    PeerConnection.IceConnectionState.CONNECTED, PeerConnection.IceConnectionState.COMPLETED ->
+                        notifyState("조종 중 (연결됨)")
+                    PeerConnection.IceConnectionState.DISCONNECTED -> notifyState("연결 불안정…")
+                    PeerConnection.IceConnectionState.FAILED -> notifyState("연결 실패 — 조종 측 재접속 대기")
+                    PeerConnection.IceConnectionState.CLOSED -> notifyState("접속 대기 중")
+                    else -> {}
+                }
+            }
+            override fun onIceGatheringChange(state: PeerConnection.IceGatheringState?) {
+                AppLog.log("호스트", "ICE 수집: $state")
             }
         }) ?: run { Log.e(TAG, "createPeerConnection 실패"); return false }
         // 재접속마다 영상 트랙을 새로 만들어 붙인다.
@@ -342,7 +375,7 @@ class WebRtcHostService : Service() {
         dataChannel = dc
         dc.registerObserver(object : DataChannel.Observer {
             override fun onBufferedAmountChange(p: Long) {}
-            override fun onStateChange() {}
+            override fun onStateChange() { AppLog.log("호스트", "데이터채널: ${dc.state()}") }
             override fun onMessage(buffer: DataChannel.Buffer) {
                 val bytes = ByteArray(buffer.data.remaining())
                 buffer.data.get(bytes)
@@ -412,6 +445,7 @@ class WebRtcHostService : Service() {
                 p.setLocalDescription(SdpObserverAdapter(), desc)
                 signaling?.sendOffer(desc.description)
                 lastOfferAt = System.currentTimeMillis()
+                AppLog.log("호스트", "offer 전송")
             }
             override fun onCreateFailure(error: String?) {
                 Log.e(TAG, "createOffer 실패: $error")
@@ -441,13 +475,15 @@ class WebRtcHostService : Service() {
                 authorized = (clientPin == pin)
                 if (!authorized) {
                     Log.w(TAG, "auth failed: wrong PIN")
+                    AppLog.log("호스트", "인증 실패(PIN 불일치) — 접속 거부")
                     signaling?.sendAuthFail()
                     return
                 }
                 // 같은 접속의 인증이 재전송돼(조종 측 재시도) 연달아 오면 협상 중인 연결을 다시 만들지 않는다.
                 if (System.currentTimeMillis() - lastOfferAt < 4000 && pc != null) {
-                    Log.i(TAG, "duplicate auth ignored"); return
+                    Log.i(TAG, "duplicate auth ignored"); AppLog.log("호스트", "중복 인증 무시"); return
                 }
+                AppLog.log("호스트", "인증 성공 → 연결 준비 (중계요청=$relay)")
                 wakeScreenIfOff()
                 // A가 정한 중계 사용 여부에 맞춘다(같은 망이면 직접, 떨어지면 중계)
                 forceRelay = relay
@@ -461,8 +497,10 @@ class WebRtcHostService : Service() {
             }
 
             override fun onAnswer(sdp: String) {
+                AppLog.log("호스트", "answer 수신")
                 pc?.setRemoteDescription(object : SdpObserverAdapter() {
                     override fun onSetSuccess() { applyBitrateCap() }
+                    override fun onSetFailure(error: String?) { AppLog.log("호스트", "answer 적용 실패: $error") }
                 }, SessionDescription(SessionDescription.Type.ANSWER, sdp))
             }
 
@@ -473,29 +511,51 @@ class WebRtcHostService : Service() {
         signaling!!.connect()
     }
 
+    /**
+     * 공유 종료. 필드는 즉시 비우고, 시간이 걸리는 네이티브 해제(캡처 정지·연결/팩토리 dispose)는 백그라운드에서 한다.
+     * (예전엔 메인 스레드에서 직접 해제해 '공유 중지'를 누르면 앱이 멈추고 중지가 안 되던 문제)
+     */
     private fun stopEverything() {
+        running = false
+        state = ""
         releaseLocks()
         unwatchNetwork()
         wdHandler.removeCallbacks(watchdog)
         try { wakeReceiver?.let { unregisterReceiver(it) } } catch (_: Exception) {}
         wakeReceiver = null
-        try { signaling?.close() } catch (_: Exception) {}
-        try { capturer?.stopCapture() } catch (_: Exception) {}
-        try { capturer?.dispose() } catch (_: Exception) {}
-        disposePeerConnection()   // DataChannel + PeerConnection 네이티브 자원까지 해제
-        try { videoTrack?.dispose() } catch (_: Exception) {}
-        try { videoSource?.dispose() } catch (_: Exception) {}
-        try { helper?.dispose() } catch (_: Exception) {}
-        try { factory?.dispose() } catch (_: Exception) {}
-        try { if (::eglBase.isInitialized) eglBase.release() } catch (_: Exception) {}
-        signaling = null; capturer = null; videoTrack = null
-        videoSource = null; helper = null; factory = null
+
+        val sig = signaling; val cap = capturer; val dc = dataChannel; val p = pc
+        val vt = videoTrack; val vs = videoSource; val h = helper; val f = factory
+        val egl = if (::eglBase.isInitialized) eglBase else null
+        signaling = null; capturer = null; dataChannel = null; pc = null; videoSender = null
+        videoTrack = null; videoSource = null; helper = null; factory = null
+        if (sig == null && cap == null && p == null && f == null) return
+
+        Thread({
+            AppLog.log("호스트", "자원 해제 시작")
+            try { sig?.close() } catch (_: Exception) {}
+            try { cap?.stopCapture() } catch (_: Exception) {}
+            try { cap?.dispose() } catch (_: Exception) {}
+            try { dc?.unregisterObserver() } catch (_: Exception) {}
+            try { dc?.close() } catch (_: Exception) {}
+            try { dc?.dispose() } catch (_: Exception) {}
+            try { p?.close() } catch (_: Exception) {}
+            try { p?.dispose() } catch (_: Exception) {}
+            try { vt?.dispose() } catch (_: Exception) {}
+            try { vs?.dispose() } catch (_: Exception) {}
+            try { h?.dispose() } catch (_: Exception) {}
+            try { f?.dispose() } catch (_: Exception) {}
+            try { egl?.release() } catch (_: Exception) {}
+            AppLog.log("호스트", "자원 해제 완료")
+        }, "rc-teardown").start()
     }
 
     override fun onDestroy() { stopEverything(); super.onDestroy() }
 
     /** 알림 문구로 호스트 상태를 보여 준다(멈춘 건지 대기 중인지 구분). */
     private fun notifyState(text: String) {
+        state = text
+        AppLog.log("호스트", "상태: $text")
         try {
             val nm = getSystemService(NotificationManager::class.java)
             nm.notify(NOTIF_ID, buildNotification(text))
@@ -518,6 +578,8 @@ class WebRtcHostService : Service() {
     }
 
     companion object {
+        @Volatile var running = false          // 공유 서비스가 실행 중인가(화면 표시·중지 버튼 동기화)
+        @Volatile var state = ""               // 화면/알림에 보일 현재 상태 문구
         private const val TAG = "WebRtcHost"
         private const val CHANNEL = "rc_webrtc"
         private const val NOTIF_ID = 43

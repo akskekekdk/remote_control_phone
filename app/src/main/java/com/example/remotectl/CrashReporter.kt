@@ -26,6 +26,7 @@ object CrashReporter {
                 e.printStackTrace(PrintWriter(sw))
                 val text = "v${BuildConfig.VERSION_NAME}  (thread: ${t.name})\n\n$sw"
                 app.openFileOutput(FILE, Context.MODE_PRIVATE).use { it.write(text.toByteArray()) }
+                AppLog.log("크래시", "${e.javaClass.simpleName}: ${e.message} (thread ${t.name})\n${sw.toString().lines().take(12).joinToString("\n")}")
             } catch (_: Exception) {}
             prev?.uncaughtException(t, e)
         }

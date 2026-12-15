@@ -1,6 +1,7 @@
 package com.example.remotectl.webrtc
 
 import android.util.Log
+import com.example.remotectl.AppLog
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -70,6 +71,7 @@ class SignalingClient(
     /** 네트워크가 돌아왔거나 절전에서 깨어났을 때: 3초 기다리지 않고 지금 바로 다시 붙는다. */
     fun reconnectNow() {
         if (!active) return
+        AppLog.log("신호/$role", "즉시 재접속 요청")
         try { ws?.cancel() } catch (_: Exception) {}
         isOpen = false; closedSince = System.currentTimeMillis()
         connect()
@@ -79,6 +81,7 @@ class SignalingClient(
         if (!active) return
         connectCount++
         val myGen = ++gen
+        AppLog.log("신호/$role", "서버 접속 시도 #$connectCount")
         // 주소 오타(예: wws://) 같은 잘못된 URL 로도 앱이 죽지 않게 처리.
         val req = try {
             Request.Builder().url(url.trim()).build()
@@ -91,6 +94,7 @@ class SignalingClient(
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 if (myGen != gen) { try { webSocket.cancel() } catch (_: Exception) {}; return }
                 isOpen = true
+                AppLog.log("신호/$role", "서버 연결됨(방 참가)")
                 Log.i(TAG, "ws open")
                 send(JSONObject().put("type", "join").put("room", room).put("role", role))
                 listener.onConnected()
@@ -100,7 +104,9 @@ class SignalingClient(
                 if (myGen != gen) return   // 교체된 낡은 연결의 늦은 메시지는 무시(두 스레드가 동시에 처리하는 것 방지)
                 try {
                     val o = JSONObject(text)
-                    when (o.optString("type")) {
+                    val ty = o.optString("type")
+                    if (ty != "candidate") AppLog.log("신호/$role", "수신: $ty")
+                    when (ty) {
                         "peer-joined" -> listener.onPeerJoined()
                         "peer-left" -> listener.onPeerLeft()
                         "offer" -> listener.onOffer(o.getString("sdp"))
@@ -122,6 +128,7 @@ class SignalingClient(
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (myGen != gen) return   // 이미 새 연결로 교체됨
                 isOpen = false; closedSince = System.currentTimeMillis()
+                AppLog.log("신호/$role", "연결 실패: ${t.javaClass.simpleName}: ${t.message} → 3초 후 재접속")
                 Log.w(TAG, "ws fail: ${t.message}")
                 listener.onError(t.message ?: "연결 실패")
                 scheduleReconnect(myGen)
@@ -130,6 +137,7 @@ class SignalingClient(
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (myGen != gen) return
                 isOpen = false; closedSince = System.currentTimeMillis()
+                AppLog.log("신호/$role", "연결 닫힘 code=$code reason=$reason")
                 listener.onClosed()
                 // 4000 = 새 연결로 교체, 4001 = 시도 과다로 잠김 → 자동 재접속하지 않음
                 if (code != 4000 && code != 4001) scheduleReconnect(myGen)
@@ -158,10 +166,13 @@ class SignalingClient(
         )
 
     private fun send(o: JSONObject) {
-        ws?.send(o.toString())
+        val ty = o.optString("type")
+        val ok = ws?.send(o.toString()) ?: false
+        if (ty != "candidate" || !ok) AppLog.log("신호/$role", "송신: $ty ${if (ok) "OK" else "실패(연결 없음)"}")
     }
 
     fun close() {
+        AppLog.log("신호/$role", "연결 종료(close)")
         active = false
         try { scheduler.shutdownNow() } catch (_: Exception) {}
         try { ws?.close(1000, "bye") } catch (_: Exception) {}
