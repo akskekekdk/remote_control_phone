@@ -508,7 +508,18 @@ class WebRtcClientActivity : AppCompatActivity() {
                             mainHandler.post { sendQuality(); sendCropSync() }
                         }
                     }
-                    override fun onMessage(buffer: DataChannel.Buffer?) {}
+                    override fun onMessage(buffer: DataChannel.Buffer?) {
+                        try {
+                            val bb = buffer?.data ?: return
+                            val by = ByteArray(bb.remaining()); bb.get(by)
+                            val o = org.json.JSONObject(String(by, Charsets.UTF_8))
+                            if (o.optString("t") == "screen") {
+                                val on = o.optBoolean("on", true)
+                                AppLog.log("조종", "상대 화면 ${if (on) "켜짐" else "꺼짐"}")
+                                runOnUiThread { hostScreenOn = on; updateHostScreenBadge() }
+                            }
+                        } catch (_: Exception) {}
+                    }
                 })
                 if (dc.state() == DataChannel.State.OPEN) {
                     mainHandler.post { sendQuality(); sendCropSync() }
@@ -1000,6 +1011,7 @@ class WebRtcClientActivity : AppCompatActivity() {
     /** 연결만 끊는다(팩토리/렌더러는 유지). 돌아오면 '바로 접속'으로 재연결. */
     private fun disconnect() {
         AppLog.log("조종", "연결 정리(disconnect)")
+        hostScreenOn = null; runOnUiThread { updateHostScreenBadge() }
         mainHandler.removeCallbacks(statsRunnable)
         mainHandler.removeCallbacks(connectTimeout)
         try { remoteTrack?.removeSink(b.renderer) } catch (_: Exception) {}
@@ -1051,6 +1063,13 @@ class WebRtcClientActivity : AppCompatActivity() {
     }
 
     /** 상태 문구를 txtStatus 와(연결중 화면이면) txtConnecting 양쪽에 표시 */
+    private var hostScreenOn: Boolean? = null
+    private fun updateHostScreenBadge() {
+        val on = hostScreenOn
+        b.btnLog.text = when (on) { true -> "로그 · 상대화면 ON"; false -> "로그 · 상대화면 OFF"; null -> "로그" }
+        b.btnLog.setTextColor(if (on == false) 0xFFFFB74D.toInt() else 0xFFC7CBD1.toInt())
+    }
+
     private fun setStatus(s: String) {
         AppLog.log("조종", "상태: $s")
         runOnUiThread {

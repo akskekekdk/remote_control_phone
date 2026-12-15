@@ -120,12 +120,14 @@ class WebRtcHostService : Service() {
         val r = object : android.content.BroadcastReceiver() {
             override fun onReceive(c: Context?, i: Intent?) {
                 AppLog.log("호스트", "기기 이벤트: ${i?.action?.substringAfterLast('.')}")
+                if (state.isNotEmpty()) notifyState(state)
+                sendScreenState()
                 val sc = signaling ?: return
                 if (!sc.isOpen) sc.reconnectNow()
             }
         }
         val f = android.content.IntentFilter().apply {
-            addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT)
+            addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_USER_PRESENT)
             addAction(Intent.ACTION_POWER_CONNECTED); addAction(Intent.ACTION_POWER_DISCONNECTED)
         }
         try {
@@ -375,7 +377,10 @@ class WebRtcHostService : Service() {
         dataChannel = dc
         dc.registerObserver(object : DataChannel.Observer {
             override fun onBufferedAmountChange(p: Long) {}
-            override fun onStateChange() { AppLog.log("호스트", "데이터채널: ${dc.state()}") }
+            override fun onStateChange() {
+                AppLog.log("호스트", "데이터채널: ${dc.state()}")
+                if (dc.state() == DataChannel.State.OPEN) sendScreenState()
+            }
             override fun onMessage(buffer: DataChannel.Buffer) {
                 val bytes = ByteArray(buffer.data.remaining())
                 buffer.data.get(bytes)
@@ -553,7 +558,21 @@ class WebRtcHostService : Service() {
     override fun onDestroy() { stopEverything(); super.onDestroy() }
 
     /** 알림 문구로 호스트 상태를 보여 준다(멈춘 건지 대기 중인지 구분). */
-    private fun notifyState(text: String) {
+    private fun screenOn(): Boolean =
+        try { (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isInteractive } catch (_: Exception) { true }
+
+    /** 조종 측에 이 폰의 화면 켜짐/꺼짐을 알린다(데이터채널이 열려 있을 때). */
+    private fun sendScreenState() {
+        val d = dataChannel ?: return
+        try {
+            if (d.state() != DataChannel.State.OPEN) return
+            val m = """{"t":"screen","on":${screenOn()}}"""
+            d.send(DataChannel.Buffer(java.nio.ByteBuffer.wrap(m.toByteArray(StandardCharsets.UTF_8)), false))
+        } catch (_: Exception) {}
+    }
+
+    private fun notifyState(text0: String) {
+        val text = text0.substringBefore(" · ") + " · 화면 " + (if (screenOn()) "켜짐" else "꺼짐")
         state = text
         AppLog.log("호스트", "상태: $text")
         try {

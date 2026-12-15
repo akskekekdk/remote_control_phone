@@ -1,6 +1,6 @@
 {
-  "versionCode": 68,
-  "versionName": "2.57",
+  "versionCode": 69,
+  "versionName": "2.58",
   "apkUrl": "https://github.com/akskekekdk/remote_control_phone/raw/main/dist/app-release.apk",
-  "notes": "연결/끊김 로그 기록 추가: 호스트 화면의 '연결 로그 복사' 버튼, 조종 화면 상단 '로그' 버튼으로 복사해 붙여넣기. '공유 중지'를 눌러도 멈추던 문제 수정(해제를 백그라운드로, 상태 표시 동기화). (양쪽 폰 앱 업데이트 필요)"
+  "notes": "상대(공유받는) 폰의 화면 켜짐/꺼짐 표시 추가: 조종 화면 상단 버튼에 '상대화면 ON/OFF', 공유받는 폰 알림·상태에 '화면 켜짐/꺼짐'. (양쪽 폰 앱 업데이트 필요)"
 }
